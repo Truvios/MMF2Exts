@@ -7,6 +7,12 @@ namespace DarkEdif
 	class Surface;
 }
 #ifdef _WIN32
+// If building an ANSI ext, we're expecting to be going for MMF2, so use cSurface 2.0 functions for drawing only.
+// This can be overriden by defining FUSION_2_0_DRAWING_ONLY=0.
+#if !defined(_UNICODE) && !defined(FUSION_2_0_DRAWING_ONLY)
+#define FUSION_2_0_DRAWING_ONLY 1
+#endif
+
 // The idea is we avoid the ext dev using cSurface directly.
 #define SURFACE_MULTI_PLAT_INCLUDING_WINSURF
 #include "Windows/WindowsSurface.hpp"
@@ -537,12 +543,6 @@ namespace DarkEdif
 		// Creates a copy of a section of this surface, overwriting destination surface
 		bool CloneSection(Surface& dest, CloneType type, Rect rect);
 
-		// Resizes the current image to the new size, stretching to fill the space
-		bool ResizeImage(DarkEdif::Size newSize, bool resample = true);
-
-		// Resizes the current image canvas to the new size, filling the space with current transparent color
-		bool ResizeCanvas(DarkEdif::Size newSize);
-
 		// ======================
 		// Surface info
 		// ======================
@@ -792,24 +792,16 @@ namespace DarkEdif
 		// antiAliasing = DWRITE_RENDERING_MODE?
 		// ======================
 
-		int DrawStringOut(std::tstring_view text, Point topLeft, std::uint32_t textAlignMode,
-			Rect& clipRect, std::uint32_t textColor = 0, FontInfoMultiPlat fontHandle = {},
+		int TextWriteOut(std::tstring_view text, Point topLeft, std::uint32_t textAlignMode,
+			Rect &clipRect, std::uint32_t textColor = 0, DarkEdif::FontInfoMultiPlat fontHandle = DarkEdif::FontInfoMultiPlat(),
 			bool transparent = true, BlitOperation blitOp = BlitOperation::Copy,
 			std::uint32_t param = 0, int antiAliasing = 0);
 
-		int	DrawString(std::tstring_view text, Rect & clipRect, std::uint32_t dtflags, FontInfoMultiPlat hFnt = {},
-			std::uint32_t color = 0, bool transparent = true,
+		int	TextWrite(std::tstring_view text, Rect & clipRect, std::uint32_t dtflags, std::uint32_t color = 0,
+			DarkEdif::FontInfoMultiPlat hFnt = DarkEdif::FontInfoMultiPlat(), bool transparent = true,
 			BlitOperation blitOp = BlitOperation::Copy, std::uint32_t param = 0,
 			int antiAliasing = 0, std::size_t dwLeftMargin = 0, std::size_t dwRightMargin = 0,
 			std::size_t dwTabSize = 8);
-
-#if TEXT_OEFLAG_EXTENSION && EditorBuild
-		int DrawStringEditor(std::tstring_view text, Rect& clipRect, DarkEdif::EditDataFont& font,
-			std::uint32_t dtflags = 0, std::uint32_t color = 0, bool transparent = true,
-			BlitOperation blitOp = BlitOperation::Copy, std::uint32_t param = 0,
-			int antiAliasing = 0, std::size_t dwLeftMargin = 0, std::size_t dwRightMargin = 0,
-			std::size_t dwTabSize = 8);
-#endif // Text OEFLAG extension + Editor
 
 		// Is entirely transparent - applies from transparent color or alpha
 		bool IsFullyTransparent() const;

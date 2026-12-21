@@ -633,12 +633,10 @@ bool DarkEdif::Surface::InternalImageSave(void* userPtr,
 	}
 
 	TCHAR szTempFileName[MAX_PATH + 2], lpTempPathBuffer[MAX_PATH + 2];
-	const DWORD tempPathLength = GetTempPath((DWORD)std::size(lpTempPathBuffer), lpTempPathBuffer);
-	if (tempPathLength == 0 || tempPathLength >= std::size(lpTempPathBuffer)) {
+	if (GetTempPath(MAX_PATH + 1, lpTempPathBuffer) == 0) {
 		return LOGE(_T("%sFailed to save image to %s; non-standard image filter necessitated a temp "
 			"file which could not be created (path lookup error %u).\n"),
-			debugID, WrittenToDesc(userPtr).c_str(),
-			!tempPathLength ? GetLastError() : ERROR_INSUFFICIENT_BUFFER), false;
+			debugID, WrittenToDesc(userPtr).c_str(), GetLastError()), false;
 	}
 	HANDLE fake;
 	while (true)
@@ -839,7 +837,7 @@ bool DarkEdif::Surface::SaveImageToFilePath(const std::tstring& file, ImageFileF
 				surf->GetPitch(), (LPLOGPALETTE)surf->GetPalette(),
 				(LPBYTE)*buffAlphaHolder, surf->GetAlphaPitch());
 		}
-		else
+		else 
 		{
 			auto buffHolder = (fake ? &*fake : this)->GetPixelBytes();
 			ifErr = pFilter->Save((UShortTCHAR*)file.c_str(),
@@ -989,27 +987,10 @@ void DarkEdif::Surface::IDGen() {
 		LOGF(_T("%sFailed to create Surface debug ID, error %d.\n"), debugID, errno);
 }
 #ifdef _WIN32
-using BlitExFn = BOOL(__thiscall*)(cSurface* self, cSurface& dest,
-	float dX, float dY, float scaleX, float scaleY, int sX, int sY, int sW, int sH,
-	LPPOINT center, float angle, BlitMode mode, BlitOp op, LPARAM effectParam, ULONG flags);
-BlitExFn cSurf_blitEx = nullptr;
-
 DarkEdif::Surface::Surface(RunHeader * rhPtr, cSurface* surf, bool isFrameSurface /* = false */) :
 	rhPtr(rhPtr), surf(surf), isFrameSurface(isFrameSurface)
 {
 	IDGen();
-
-	if (DarkEdif::IsHWAFloatAngles)
-	{
-		HMODULE mmfs2 = GetModuleHandle(_T("mmfs2.dll"));
-		// We are runtime-loading this DLL, but we also directly link to it in each ext, so we should have it
-		if (!mmfs2)
-			LOGF(_T("Didn't have mmfs2.dll"));
-
-		cSurf_blitEx = reinterpret_cast<BlitExFn>(GetProcAddress(mmfs2, MAKEINTRESOURCEA(849)));
-		if (!cSurf_blitEx)
-			DarkEdif::MsgBox::Info(_T("!!"), _T("Didn't find a function"));
-	}
 
 	// sanity checks
 	if (!rhPtr && DarkEdif::RunMode == DarkEdif::MFXRunMode::BuiltEXE)
@@ -1325,7 +1306,9 @@ void DarkEdif::Surface::BlitToFrameWithExtEffects(Point pt /* = Point {}*/)
 	}
 	// If not a HWA-supporting ext SDK, or display mode is non-HWA:
 	// use software Blit() call instead of HWA-runtime BlitEx
+#if !FUSION_2_0_DRAWING_ONLY
 	if ((SurfaceDriver)frameSurf->GetDriver() < SurfaceDriver::Direct3D8)
+#endif
 	{
 		surf->Blit(*frameSurf,
 			// Dest position
@@ -1335,13 +1318,14 @@ void DarkEdif::Surface::BlitToFrameWithExtEffects(Point pt /* = Point {}*/)
 			// Blit mode: opaque or transparent
 			(BlitMode)blitMode);
 	}
+#if !FUSION_2_0_DRAWING_ONLY
 	else
 	{
 		Point center = Rect(pt, srcSize).GetCenter();
 		center.x += hotSpot.x;
 		center.y += hotSpot.y;
 
-		cSurf_blitEx(surf, *frameSurf,
+		surf->BlitEx(*frameSurf,
 			// Dest position
 			static_cast<float>(pt.x),
 			static_cast<float>(pt.y),
@@ -1361,6 +1345,7 @@ void DarkEdif::Surface::BlitToFrameWithExtEffects(Point pt /* = Point {}*/)
 			static_cast<ULONG>(blitOptions)
 		);
 	}
+#endif // Non-HWA
 #elif defined(__ANDROID__)
 
 	// Right now the ctor for user-drawn surface inits this stuff - potentially,
@@ -1810,59 +1795,6 @@ bool DarkEdif::Surface::CloneSection(Surface& dest, CloneType type, Rect rect)
 	LOGF(_T("Cannot clone surface, not implemented on this platform\n"));
 	return false;
 }
-bool DarkEdif::Surface::ResizeImage(DarkEdif::Size newSize, bool resample /* = true */)
-{
-	assert(!isLocked && !isLockedAlpha && !dcIsOpen && !isFrameSurface && ownsSurface);
-
-	// Make a copy, then delete original, create in new size, and stretch old to fill new
-	cSurface tmp, * proto = nullptr;
-	tmp.Clone(*surf);
-
-	// Create from prototype and Blit
-	BOOL b = GetSurfacePrototype(&proto, surf->GetDepth(), surf->GetType(), surf->GetDriver());
-	assert(b);
-	const Size origSize = GetSize();
-	surf->Delete();
-	surf->Create(newSize.width, newSize.height, proto);
-	assert(surf->IsValid());
-	const StretchFlags flag = StretchFlags::CopyAlpha | (resample ? StretchFlags::Resample : StretchFlags::None);
-	b = tmp.Stretch(
-		*surf, 0, 0, newSize.width, newSize.height, // Destination
-		0, 0, origSize.width, origSize.height, // Source
-		BMODE_OPAQUE, BOP_COPY, 0, (ULONG)flag);
-	assert(b);
-	obstacleMask.reset();
-	platMask.reset();
-	wasaltered = true;
-	return b;
-}
-bool DarkEdif::Surface::ResizeCanvas(DarkEdif::Size newSize)
-{
-	assert(!isLocked && !isLockedAlpha && !dcIsOpen && !isFrameSurface && ownsSurface);
-
-	// Make a copy, then delete original, create in new size, and stretch old to fill new
-	cSurface tmp, * proto = nullptr;
-	tmp.Clone(*surf);
-
-	// Create from prototype and Blit
-	BOOL b = GetSurfacePrototype(&proto, surf->GetDepth(), surf->GetType(), surf->GetDriver());
-	assert(b);
-	const Size origSize = GetSize();
-	surf->Delete();
-	surf->Create(newSize.width, newSize.height, proto);
-	assert(surf->IsValid());
-	if (!surf->HasAlpha())
-		surf->Fill(surf->GetTransparentColor());
-	b = tmp.Stretch(
-		*surf, 0, 0, origSize.width, origSize.height, // Destination
-		0, 0, origSize.width, origSize.height, // Source
-		BMODE_OPAQUE, BOP_COPY, 0, (ULONG)StretchFlags::CopyAlpha);
-	assert(b);
-	obstacleMask.reset();
-	platMask.reset();
-	wasaltered = true;
-	return b;
-}
 
 static bool NoAlpha(const TCHAR* const func, const std::uint32_t color)
 {
@@ -2210,8 +2142,10 @@ bool DarkEdif::Surface::CopyWithRotate(Surface& dest, PointF destPoint,
 
 	bool ret = false;
 #ifdef _WIN32
-	// HWA surface: BlitEx supported
-	if (cSurf_blitEx && dest.IsHWA())
+
+#if !FUSION_2_0_DRAWING_ONLY
+	// Not HWA: BlitEx not supported
+	if (dest.IsHWA())
 	{
 		const SurfaceType surfType = (SurfaceType)dest.surf->GetType();
 
@@ -2233,11 +2167,12 @@ bool DarkEdif::Surface::CopyWithRotate(Surface& dest, PointF destPoint,
 		}
 
 		// BlitEx to HWA
-		ret = cSurf_blitEx(surf, *dest.surf, destPoint.x, destPoint.y, scale.x, scale.y, src.left, src.top, src.Width(), src.Height(),
+		ret = surf->BlitEx(*dest.surf, destPoint.x, destPoint.y, scale.x, scale.y, src.left, src.top, src.Width(), src.Height(),
 			(POINT*)&rotateCenter, angle, blitTransparent ? BlitMode::BMODE_TRANSP : BlitMode::BMODE_OPAQUE,
 			(BlitOp)blitOp, blitOpParam, (ULONG)blitFlags) != FALSE;
 	}
 	else // not HWA
+#endif // !FUSION_2_0_DRAWING_ONLY
 	{
 		// TODO: Check float equality with epsilon?
 		// e.g. A == B is (A - B < -FLT_EPSILON)
@@ -2595,16 +2530,18 @@ DarkEdif::Size DarkEdif::Surface::GetRotatedRectSize(const Size &orig, float ang
 	return s;
 }
 
-int DarkEdif::Surface::DrawStringOut(std::tstring_view text, Point topLeft, std::uint32_t textAlignMode,
-	Rect& clipRect, std::uint32_t textColor /* = 0 */, DarkEdif::FontInfoMultiPlat fontHandle /* = {}*/,
-	bool transparent /* = true */, BlitOperation blitOp /* = BlitOperation::Copy */,
+int DarkEdif::Surface::TextWriteOut(std::tstring_view text, Point topLeft, std::uint32_t textAlignMode,
+	Rect& clipRect, std::uint32_t textColor /* = 0 */, DarkEdif::FontInfoMultiPlat fontHandle /* = null */,
+	bool blitTransparent /* = true */, BlitOperation blitOp /* = BlitOperation::Copy */,
 	std::uint32_t param /* = 0 */, int antiAliasing /* = 0 */)
 {
 	throw std::runtime_error("Not implemented");
+	// TODO: Confirm anti-aliasing doesn't ignore clip
+	WasAltered(&clipRect);
 }
 
-int	DarkEdif::Surface::DrawString(std::tstring_view text, Rect& clipRect, std::uint32_t dtflags,
-	DarkEdif::FontInfoMultiPlat hFnt /* = null */, std::uint32_t color /* = 0 */, bool blitTransparent /* = true */,
+int	DarkEdif::Surface::TextWrite(std::tstring_view text, Rect& clipRect, std::uint32_t dtflags,
+	std::uint32_t color /* = 0 */, DarkEdif::FontInfoMultiPlat hFnt /* = null */, bool blitTransparent /* = true */,
 	BlitOperation blitOp /* = BlitOperation::Copy */, std::uint32_t param /* = 0 */, int antiAliasing /* = 0 */,
 	std::size_t dwLeftMargin /* = 0 */, std::size_t dwRightMargin /* = 0 */, std::size_t dwTabSize /* = 8 */)
 {
@@ -2612,68 +2549,6 @@ int	DarkEdif::Surface::DrawString(std::tstring_view text, Rect& clipRect, std::u
 	// TODO: Confirm anti-aliasing doesn't ignore clip
 	WasAltered(&clipRect);
 }
-
-#if TEXT_OEFLAG_EXTENSION && EditorBuild
-int	DarkEdif::Surface::DrawStringEditor(std::tstring_view text, Rect& clipRect, DarkEdif::EditDataFont & font,
-	std::uint32_t dtflags /* = -1 */, std::uint32_t color /* = 0 */, bool blitTransparent /* = true */,
-	BlitOperation blitOp /* = BlitOperation::Copy */, std::uint32_t param /* = 0 */, int antiAliasing /* = 0 */,
-	std::size_t dwLeftMargin /* = 0 */, std::size_t dwRightMargin /* = 0 */, std::size_t dwTabSize /* = 8 */)
-{
-	if (dtflags == -1)
-		dtflags = font.dtFlags;
-	if (color == -1)
-		color = font.fontColor;
-	if (text.empty())
-		return 0;
-
-	auto nativeFont = font.GetWindowsLogFont();
-	auto hFont = CreateFontIndirect(nativeFont.get());
-	HDC hdc = surf->GetDC();
-	bool validToUse = false;
-	// TODO: Can we rely on GetDC for this, as the native WinGDI's GetDC() uses primary screen only?
-	do {
-		if (!hdc || !hFont)
-			break;
-		HGDIOBJ oldFont = SelectObject(hdc, hFont);
-		if (!oldFont || oldFont == HGDI_ERROR)
-			break;
-
-		TEXTMETRIC tm{};
-		SIZE size{};
-
-		// validToUse is default-true
-		validToUse =
-			GetTextMetrics(hdc, &tm) &&
-			GetTextExtentPoint32(hdc, _T("Test"), 4, &size) &&
-			tm.tmHeight > 0;
-
-		SelectObject(hdc, oldFont);
-		if (!validToUse)
-			break;
-
-		const int textCaps = GetDeviceCaps(hdc, TEXTCAPS);
-		std::vector<WORD> glyphs(text.size());
-		validToUse = ((textCaps & TC_OP_CHARACTER) != 0) &&
-			GetCharacterPlacement(hdc, text.data(), text.size(), 0, nullptr, GCP_GLYPHSHAPE);
-		if (!validToUse)
-			break;
-
-		DWORD missing = GetGlyphIndices(hdc, text.data(), text.size(), glyphs.data(), GGI_MARK_NONEXISTING_GLYPHS);
-		if (missing == GDI_ERROR)
-			break;
-		validToUse = std::find(glyphs.cbegin(), glyphs.cend(), 0xFFFF) == glyphs.cend();
-
-		// TODO: Validate clip region can have any text
-	} while (false);
-
-	int ret = surf->DrawText((const UShortTCHAR *)text.data(), text.size(), (LPRECT)&clipRect, dtflags, color, hFont);
-	if (ret)
-		LOGV(_T("cSurface::DrawText returned %i.\n"), ret);
-	else
-		LOGE(_T("cSurface::DrawText returned %i.\n"), ret);
-	return ret;
-}
-#endif // Text OEFLAG extension + Editor
 
 bool DarkEdif::Surface::IsFullyTransparent() const {
 #ifdef _WIN32

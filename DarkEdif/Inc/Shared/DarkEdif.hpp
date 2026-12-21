@@ -70,6 +70,7 @@ namespace Edif {
 }
 
 namespace DarkEdif {
+
 	// SDK version and changes are documented in repo/DarkEdif/- MFAs and documentation/DarkEdif changelog.md
 	static const int SDKVersion = 20;
 #if EditorBuild
@@ -266,17 +267,12 @@ namespace DarkEdif {
 #ifdef _WIN32
 	extern bool IsFusion25;
 	extern bool IsHWAFloatAngles;
-	// The Fusion build and sub-build, e.g. 296.09
-	extern float FusionBuild;
 #else
 	// True if Fusion 2.5 or 2.5+. False if Fusion 2.0. Always true for non-Windows builds.
 	constexpr bool IsFusion25 = true;
 	// True if angle variables are degrees as floats. Always true for non-Windows builds.
 	constexpr bool IsHWAFloatAngles = true;
-	// The Fusion build and sub-build, e.g. 296.09
-	constexpr float FusionBuild = 296.09f;
 #endif
-
 	namespace Windows {
 		// True if running under Wine, false otherwise.
 		extern bool IsRunningUnderWine;
@@ -312,7 +308,7 @@ namespace DarkEdif {
 			// Win 11 is major ver 10, like Win10, but starts at build number 22000+
 			Win11 = 0x0A0055F0
 		};
-
+		
 		// OS version; compare with WinOSVersion enum, use NTDDI_XX defines
 		// or use OSVER(OSVersion), SPVER() for service pack, SUBVER() for sub-version like 22H2.
 		// https://learn.microsoft.com/en-gb/windows/win32/winprog/using-the-windows-headers?#:~:text=describe%20other%20macros
@@ -443,11 +439,6 @@ namespace DarkEdif {
 	// Used for things that are only initializable once a Fusion frame has fully loaded;
 	// for example, access to the app's image bank.
 	void LateInit(Extension* ext);
-
-	// Called when an app ends, including sub-apps where supported.
-	// When main app is ending, the app pointer may be partly deleted.
-	// Android does not support sub-app ending.
-	extern void (*EndAppCallback)(CRunAppMultiPlat * app, bool isSubApp);
 
 	// Removes the ending text if it exists, and returns true. If it doesn't exist, changes nothing and returns false.
 	bool RemoveSuffixIfExists(std::tstring_view &tstr, const std::tstring_view suffix, bool caseInsensitive = true);
@@ -683,10 +674,6 @@ namespace DarkEdif {
 		void SetFont(HFONT nativeFont);
 		// Creates a copy of font settings of this native font
 		void SetFont(const LOGFONT* nativeFont);
-#if TEXT_OEFLAG_EXTENSION && EditorBuild
-		// Creates a font info pointing to an editor-font
-		FontInfoMultiPlat(EditDataFont & editFont);
-#endif // TEXT_OEFLAG_EXTENSION
 	private:
 		std::tstring fontName;
 	public:
@@ -1472,16 +1459,7 @@ void LinkConditionDebug(unsigned int ID, Ret(Struct::*Function)(Args...) const)
 		const json_value &json = curLang["Conditions"sv][ID];
 
 		const int cppParamCount = sizeof...(Args);
-		int jsonParamCount = json["Parameters"sv].type == json_none ? 0 : json["Parameters"sv].u.array.length;
-
-		// If this JSON variable is set, this func doesn't read all the ACE parameters, which allows advanced users to call
-		// CNC_XX Expression macros to get parameters themselves.
-		// This lets users decide at runtime whether a parameter is float or integer, which in practice seems the only use.
-		// These initially-unread parameters are not passed to the C++ function and so won't be in the C++ definition.
-		const json_value& numAutoProps = json["NumAutoProps"sv];
-		if (numAutoProps.type == json_integer)
-			jsonParamCount = (int)numAutoProps.u.integer;
-
+		const int jsonParamCount = json["Parameters"sv].type == json_none ? 0 : json["Parameters"sv].u.array.length;
 		if (cppParamCount != jsonParamCount)
 		{
 			errorStream << curLangName << ": error in linking condition ID "sv << ID << ", "sv << (std::string_view)json["Title"sv] << "; it has "sv

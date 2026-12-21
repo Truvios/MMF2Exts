@@ -171,29 +171,11 @@ namespace Edif
 	};
 	extern SDKClass * SDK;
 
-	enum class RuntimeToExtCall {
-		Unset = 0,
-		Create = 1,
-		Destroy = 2,
-		Display = 4,
-		Handle = 8,
-		Pause = 0x10,
-		Continue = 0x20,
-		// May be set with other flags, e.g. Handle generates condition, which has a parameter that reads expression
-		// Expression might be standalone, e.g. used as param of an unrelated event
-		Expression = 0x40,
-		Action = 0x80,
-		Condition = 0x100,
-	};
-	enum_class_is_a_bitmask(RuntimeToExtCall);
-
 	class Runtime
 	{
 	protected:
 		friend RunHeader;
-		friend HeaderObject;
 		friend DarkEdif::Surface;
-		friend CRunFrameMultiPlat;
 
 		HeaderObject* hoPtr;
 		Extension* ext;
@@ -208,7 +190,6 @@ namespace Edif
 		global<jclass> javaCEventClass;
 		global<jobject> javaRhObject;
 		global<jclass> javaCRunClass;
-		static jmethodID generateEventMethodID, destroyObjectMethodID;
 #elif defined(__APPLE__)
 		void * objCExtPtr;
 #endif
@@ -223,17 +204,6 @@ namespace Edif
 		// call into another ext before ExpressionJump, rather than after.
 		// You should also be aware of generated events and object selection clobbering.
 		bool runtimeCopyHeapAlloc = false;
-
-		// Used to optimize event generating
-		RuntimeToExtCall curCall = RuntimeToExtCall::Create;
-
-		// Stores events being generated; not pushed, as they may not execute.
-		// A counter as generated events may be nested.
-		std::int8_t generatingEventsCounter = 0;
-
-		// Verifies that destroying this ext is not going to result in terrible destruction,
-		// e.g. this ext is currently generating events.
-		void PreDestroy();
 
 #ifdef _WIN32
 		Runtime(Extension * ext);
@@ -284,10 +254,9 @@ namespace Edif
 		// That breaks the 2nd+ generated event's selection, so instead we increase rhActionCount by 1, 2, etc.
 		static int actionLoopIncrement;
 
-		// Immediately calls this object's condition ID. Preserves this call's event
-		// context and object selection.
+		// Immediately creates an event, calling that condition ID in this object, and invalidating object selection.
 		void GenerateEvent(int EventID);
-		// Queues an event to run at the end of the actions, which will call this condition ID.
+		// Queues an event to run at the end of the actions, which will ccall this condition ID.
 		void PushEvent(int EventID);
 
 		void * Allocate(std::size_t);
@@ -322,10 +291,6 @@ namespace Edif
 #endif
 		void CallMovement(int ID, long Parameter);
 
-		// Deprecated. Marks self instance of the object to be destroyed at the end of next tick.
-		// Does not set HeaderObjectFlags::Destroyed, trigger Disappearing animation, etc;
-		// the common Destroy action correctly triggers Disappearing if this object has it.
-		[[deprecated("Use HeaderObject::Destroy() instead. Runtime::Destroy does not set hoFlags Destroyed, trigger disappearing animations, etc.")]]
 		void Destroy();
 
 		void GetApplicationDrive(TCHAR * Buffer);
@@ -365,7 +330,7 @@ namespace Edif
 
 	extern bool ExternalJSON;
 #ifdef _WIN32
-	std::tstring GetSiblingPath (_In_z_ const TCHAR * Extension);
+	void GetSiblingPath (TCHAR * Buffer, const TCHAR * Extension);
 #endif
 
 	const int DependencyNotFound	 = 0;

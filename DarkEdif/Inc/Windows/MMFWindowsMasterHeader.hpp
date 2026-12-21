@@ -708,6 +708,62 @@ struct EventBlockType {
 	DWORD blockOffset;
 };
 
+// Fusion event's header flags.
+// @remarks Despite being named Event Group Flags, in Fusion user terms, it is an event.
+//			Fusion event groups are indicated by using specific conditions,
+//			Was EVGFLAGS_**.
+enum class EventGroupFlags : unsigned short
+{
+	None = 0,
+	// Indicates System: run this event once
+	Once = 0x1,
+	// Indicates a triggered event
+	NotAlways = 0x2,
+	// Indicates a non-triggered event - see NoMore
+	Repeat = 0x4,
+	// If NoMore is set, this event won't run. Used for System: Repeat X times event,
+	// or Run While Event Loops?
+	// TODO: Confirm what it is used for
+	NoMore = 0x8,
+	// Indicates presence of a Position > Swap with another object action on
+	// a OEFLAGS:: SPRITE object (e.g. Active)
+	Shuffle = 0x10,
+	// ? bookmark in editor?
+	// TODO: Confirm what it is used for
+	EditorMark = 0x20,
+	// Indicates this event has children events (C2.5+)
+	// @remarks Was UndoMark
+	HasChildren = 0x40,
+	// Event has a Break action
+	// @remarks Was ComplexGroup
+	Break = 0x80,
+	// ? Possibly profiler-related
+	// TODO: Confirm what it is used for
+	Breakpoint = 0x100,
+	// ?
+	// TODO: Confirm what it is used for
+	AlwaysClean = 0x200,
+	// Has an OR filtered or OR logical condition - see OrLogical
+	// Mixing those or multiple ORs is not recommended... in fact I would avoid OR entirely
+	OrInGroup = 0x400,
+	// Has a Movement > Stop or Movement > Bounce action in event
+	StopInGroup = 0x800,
+	// Has an OR (logical) condition
+	OrLogical = 0x1000,
+	// ? inside a group of events?
+	// TODO: Confirm what it is used for
+	Grouped = 0x2000,
+	// Deactivated in editor
+	// TODO: Do these even appear in runtime? Run Application only?
+	Inactive = 0x4000,
+	// Is a child event (CF2.5+)
+	HasParent = 0x8000,
+
+	Limited = Shuffle | NotAlways | Repeat | NoMore,
+	DefaultMask = Breakpoint | Grouped
+};
+enum_class_is_a_bitmask(EventGroupFlags);
+
 //#define		EVGFLAGS_2MANYACTIONS	0x400
 //#define		EVGFLAGS_NOTASSEMBLED	0x1000
 
@@ -716,8 +772,6 @@ struct EventBlockType {
 
 // Differs from eventV1 by union variable types
 struct event2 {
-	friend Edif::Runtime;
-	friend HeaderObject;
 	NO_DEFAULT_CTORS_OR_DTORS(event2);
 	short get_evtNum();
 	OINUM get_evtOi();
@@ -1043,9 +1097,6 @@ enum class OBJ {
 	SYS_OBJ,				// ?
 	LAST = SYS_OBJ,
 };
-
-// In non-Windows, CEventProgram is a distinct class; in Windows, it's just an eventGroup.
-using CEventProgram = EventGroupMP;
 
 // ------------------------------------------------------------
 // EXTENSION OBJECT DATA ZONE
@@ -1523,7 +1574,6 @@ enum class JoystickBtn : uint8_t {
 };
 
 struct RunHeader2 {
-	friend HeaderObject;
 	NO_DEFAULT_CTORS_OR_DTORS(RunHeader2);
 	friend Edif::Runtime;
 	friend RunHeader;
@@ -1570,7 +1620,7 @@ DarkEdifInternalAccessProtected:
 
 	int		  		rh2ActionCount;		// Action counter
 	int		  		rh2ActionLoopCount;	// Action loops counter
-	void	(*rh2ActionEndRoutine)();	// End of action routine - used for Swap Position and Foreach
+	void	(*rh2ActionEndRoutine)();	// End of action routine
 
 	// Number of objects created since frame start. Increments per object instance create of any object; wraps at 16-bit back to 1, not 0.
 	// @remarks CreationCount starts as 0, but since Fusion b243, the wrap increment will be doubled to move from 65535 [-> 0] -> 1.
@@ -2104,10 +2154,6 @@ enum class GAMEFLAGS {
 	//FADE_IN = 0x80,
 	//FADE_OUT = 0x100,
 	INITIALISING = 0x200,
-	// Windows: Runtime is within the HandleRunObject ticks, as opposed to regular events, timer events, etc.
-	// Does not mean this is current object being Handled, as any Handled object could generate an event
-	// that calls into this object's A/C/E.
-	INSIDE_HANDLE = 0x0400
 };
 
 // A stand-in for the CRun class on other platforms, which may have items from CEventProgram
@@ -2120,7 +2166,6 @@ struct RunHeader {
 	int GetRH2EventCount();
 	// Gets the EventCountOR, used in object selection in OR-related events. DarkEdif-added function for cross-platform.
 	int GetRH4EventCountOR();
-	void SetRH4EventCountOR(int);
 	event2* GetRH4ActionStart();
 
 	// Reads the rh2.rh2ActionOn variable, used to indicate actions are being run (as opposed to conditions, or Handle, etc).
@@ -2139,8 +2184,7 @@ struct RunHeader {
 	// Sets the rh2.rh2ActionLoopCount variable, used in actions when looping object instances to run an action on each instance
 	void SetRH2ActionLoopCount(int newActLoopCount);
 
-	// Current Fusion event line, confusingly called event group. Can be null, during a call to Handle(),
-	// but not an event generated within a Handle call. See GameFlags.
+	// Current Fusion event line, confusingly called event group. Can be null, during Handle().
 	// @remarks Will also be null in unpatched runtimes that reset rhEventGroup by generated events;
 	//			DarkEdif exts save and restore during generating, but otherwise it's up to runtime.
 	EventGroupMP* get_EventGroup();
@@ -2167,7 +2211,6 @@ struct RunHeader {
 	EventGroupFlags GetEVGFlags();
 
 	void RollbackSelection();
-	CEventProgram* get_EventProgram();
 
 DarkEdifInternalAccessProtected:
 	friend DarkEdif::ObjectSelection;
@@ -2430,8 +2473,9 @@ DarkEdifInternalAccessProtected:
 	// 0 or 1; indicates this object was filtered/selected by conditions in the event.
 	// If 0, all the object instances should be considered selected; if 1, only the selected ones.
 	// Invalid if not an OR event! (check (EventGroup->Flags & EventGroupFlags::OrInGroup) != 0)
-	// Accumulates selections across OR branches. It can remain live while a later branch
-	// evaluates conditions, so nested generated events must preserve it when resuming that OR.
+	// This is useless for exts, as the runtime only uses it to temporarily mark objects
+	// before restoring their selection after running conditions, and before running the actions;
+	// so both during condition evaluation, and during actions, there's no reason to preserve it.
 	bool hoSelectedInOR;
 
 	// Ignore - padding
@@ -2513,11 +2557,6 @@ public:
 
 	// Reads the header object flags, which is a mix of flags for multiple purposes
 	HeaderObjectFlags get_Flags();
-	void set_Flags(HeaderObjectFlags);
-	int get_EventNumber() const;
-	void set_EventNumber(int);
-	EventParam* get_CurrentParam() const;
-	void set_CurrentParam(EventParam*);
 
 	// Reads the current frame's RunHeader/CRun data, which is live information for the frame.
 	RunHeader * get_AdRunHeader();
@@ -2544,10 +2583,6 @@ public:
 	// Gets the fixed value by combining Number and CreationId; the result should never be 0 or -1, although can be negative
 	// @remarks This should be an unsigned int, but I'm leaving it as signed for consistency with runtime and other exts
 	int GetFixedValue();
-
-	// Destroys this object at end of frame tick or when its Disappearing animation finishes.
-	// Immediately sets HeaderObjectFlags::Destroyed.
-	void Destroy();
 
 	// Gets X coordinate of object, relative to top left of frame, without scroll compensation
 	int	get_X() const;
@@ -3290,6 +3325,10 @@ public:
 	//			While it often matches OiList index, it differs, particularly in later Fusion frames.
 	short get_Oi();
 
+	// The unique number of this object; the index of this OiList in the rhPtr global OiList. Same among instances.
+	// You shouldn't need this index, as most operations can be done on this object directly.
+	short GetOiListIndex(RunHeader*);
+
 	// The count of all object instances of this type, selected or not.
 	// @remarks This is a helper value, and won't prevent Object-NumNext iteration going beyond it.
 	int get_NObjects();
@@ -3312,35 +3351,29 @@ public:
 	short get_QualifierByIndex(std::size_t);
 
 	// When an ActionLoop is active, this is the next object number in the loop (-1, Object, NextSelected).
-	int get_oilNext() const;
+	int get_oilNext();
 
 	// When an ActionLoop is active, this is whether to iterate further or not.
-	bool get_oilNextFlag() const;
+	bool get_oilNextFlag();
 
 	// When an Action repeat or ActionLoop is active, this specifies which object to loop on.
 	// @remarks 0 indicates no 2nd object (gao2ndNone)
 	//			1 indicates to use one 2nd object (gao2ndOneOnly)
 	//			2 indicates to use the ListSelected->NextSelected current selected chain (gao2ndCurrent)
 	//			3 indicates to use the Object->NumNext chain (gao2ndAll)
-	decltype(oilCurrentRoutine) get_oilCurrentRoutine() const;
+	decltype(oilCurrentRoutine) get_oilCurrentRoutine();
 
 	// When an Action is active, this specifies which object is currently being iterated. -1 if invalid.
-	int get_oilCurrentOi() const;
+	int get_oilCurrentOi();
 
 	// When an Action is active, this applies oilCurrentRountine.
-	int get_oilActionCount() const;
+	int get_oilActionCount();
 
 	// When an ActionLoop is active (Action repeating in a fastloop), this applies oilCurrentRountine.
-	int get_oilActionLoopCount() const;
+	int get_oilActionLoopCount();
 
 	// Sets the number of selected, presumably after object selection linked list changes.
 	// @remarks This is a helper value, and won't prevent ListSelected-NextSelected loops going beyond it.
-	void set_oilNext(int);
-	void set_oilNextFlag(bool);
-	void set_oilCurrentRoutine(decltype(oilCurrentRoutine));
-	void set_oilCurrentOi(int);
-	void set_oilActionCount(int);
-	void set_oilActionLoopCount(int);
 	void set_NumOfSelected(int);
 
 	// Sets the first selected instance to a HeaderObject::Number, or -1 for no selection.
@@ -3444,7 +3477,6 @@ enum_class_is_a_bitmask(CreateObjectInfo::Flags);
 
 struct qualToOi {
 	NO_DEFAULT_CTORS_OR_DTORS(qualToOi);
-	friend Edif::Runtime;
 DarkEdifInternalAccessProtected:
 	short		CurrentOi,
 				Next;
@@ -3458,22 +3490,6 @@ DarkEdifInternalAccessProtected:
 	short		OiAndOiList[];
 
 public:
-	int get_qoiCurrentOi() const;
-	void set_qoiCurrentOi(int);
-	int get_qoiNext() const;
-	void set_qoiNext(int);
-	int get_qoiActionPos() const;
-	void set_qoiActionPos(int);
-	decltype(CurrentRountine) get_qoiCurrentRoutine() const;
-	void set_qoiCurrentRoutine(decltype(CurrentRountine));
-	int get_qoiActionCount() const;
-	void set_qoiActionCount(int);
-	int get_qoiActionLoopCount() const;
-	void set_qoiActionLoopCount(int);
-	bool get_qoiNextFlag() const;
-	void set_qoiNextFlag(bool);
-	bool get_qoiSelectedFlag() const;
-	void set_qoiSelectedFlag(bool);
 	short get_Oi(std::size_t idx);
 	short get_OiList(std::size_t idx);
 	// Returns all Oi from internal array
@@ -3570,8 +3586,6 @@ DarkEdifInternalAccessProtected:
 // Condition/action jumps
 struct CallTables
 {
-	friend Edif::Runtime;
-	friend HeaderObject;
 	NO_DEFAULT_CTORS_OR_DTORS(CallTables);
 DarkEdifInternalAccessProtected:
 	BOOL (** pConditions1)(event2* pe, HeaderObject * pHo);
@@ -5364,8 +5378,6 @@ struct CRunFrame {
 	// Gets the frame name
 	_Notnull_ FusionANSIWarning const TCHAR * get_name();
 
-	RunHeader* get_rhPtr();
-
 DarkEdifInternalAccessProtected:
 	friend Edif::Runtime;
 	// Header
@@ -5542,9 +5554,9 @@ struct CRunApp {
 	_Maybenull_ CRunAppMultiPlat* get_ParentApp();
 	// Returns number of Fusion frames
 	std::size_t GetNumFusionFrames();
-	// Gets current Fusion frame number (0-based); -1 during DarkEdif::EndAppCallback
+	// Gets current Fusion frame number (0-based)
 	int get_nCurrentFrame();
-	// Gets current frame; not usable during DarkEdif::EndAppCallback
+	// Gets frame pointer
 	CRunFrameMultiPlat * get_Frame();
 	// Gets application name
 	FusionANSIWarning const TCHAR * get_name();

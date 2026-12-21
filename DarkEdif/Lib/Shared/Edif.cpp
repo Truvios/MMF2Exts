@@ -1432,12 +1432,7 @@ ProjectFunc long PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _conditionJu
 		return ext->UnlinkedCondition(ID);
 	}
 
-	const auto lastCall = ext->Runtime.curCall;
-	ext->Runtime.curCall = Edif::RuntimeToExtCall::Condition;
-
 	long Result = ActionOrCondition(Function, ID, ext, Edif::SDK->ConditionInfos[ID], params, true);
-
-	ext->Runtime.curCall = lastCall;
 
 	LOGV(_T(PROJECT_NAME " Condition ID %i end on event %i, returning %li (%s).\n"), ID, DarkEdif::GetCurrentFusionEventNum(ext), Result, Result != 0 ? _T("TRUE") : _T("FALSE"));
 
@@ -1501,12 +1496,7 @@ ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _actionJump(
 		return actreturn;
 	}
 
-	const auto lastCall = ext->Runtime.curCall;
-	ext->Runtime.curCall = Edif::RuntimeToExtCall::Action;
-
 	ActionOrCondition(Function, ID, ext, Edif::SDK->ActionInfos[ID], params, false);
-
-	ext->Runtime.curCall = lastCall;
 
 	LOGV(PROJECT_NAME _T(" Action ID %i end.\n"), ID);
 #ifdef __ANDROID__
@@ -1650,10 +1640,6 @@ struct ExpressionManager_Windows : ACEParamReader {
 
 	void SetReturnType(ExpReturnType rt)
 	{
-		// Nested expressions may have changed either return-type bit. Publish our type only
-		// at the return boundary, without reverting destruction or other object-state changes.
-		rdPtr->rHo.hoFlags = static_cast<HeaderObjectFlags>(static_cast<std::uint16_t>(rdPtr->rHo.hoFlags) &
-			~static_cast<std::uint16_t>(HeaderObjectFlags::Float | HeaderObjectFlags::String));
 		if (rt == ExpReturnType::Float)
 			rdPtr->rHo.hoFlags |= HeaderObjectFlags::Float;
 		else if (rt == ExpReturnType::String)
@@ -1783,9 +1769,6 @@ ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _expressionJ
 		params.SetReturnType(ExpReturnType::Integer);
 		return params.SetValue((int)result);
 	}
-
-	const auto lastCall = ext->Runtime.curCall;
-	ext->Runtime.curCall |= Edif::RuntimeToExtCall::Expression; // deliberate OR
 
 	const ACEInfo * info = Edif::SDK->ExpressionInfos[ID];
 	ExpReturnType ExpressionRet = info->Flags.ef;
@@ -1920,9 +1903,8 @@ ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _expressionJ
 endFunc:
 	// Must set return type after the expression func is evaluated, as sub-expressions inside the
 	// expression func (e.g. from generating events) could change it to something else
-	LOGV(PROJECT_NAME _T(" Expression ID %i end.\n"), ID);
 	params.SetReturnType(ExpressionRet);
-	ext->Runtime.curCall = lastCall;
+	LOGV(PROJECT_NAME _T(" Expression ID %i end.\n"), ID);
 	return Result;
 
 	// if you add back old ARM ASM, remember to increment paramInc
@@ -1955,8 +1937,6 @@ endFunc:
 		else
 			DarkEdif::MsgBox::Error(_T("Expression ASM error"), _T("Error calling expression ID %i: Unrecognised return type."), ID);
 
-		ext->Runtime.curCall = lastCall;
-
 #if defined(DARKSCRIPT_EXTENSION) && defined(__ANDROID__)
 		threadEnv->PopLocalFrame(NULL);
 #endif
@@ -1966,13 +1946,14 @@ endFunc:
 int Edif::GetDependency (char *& Buffer, size_t &Size, const TCHAR * FileExtension, int Resource)
 {
 #ifdef _WIN32
-	const std::tstring Filename = GetSiblingPath(FileExtension);
+	TCHAR Filename [MAX_PATH];
+	GetSiblingPath (Filename, FileExtension);
 
 	Buffer = nullptr;
-	if (!Filename.empty())
+	if (*Filename)
 	{
 		FILE * File = nullptr;
-		int error = _tfopen_s(&File, Filename.c_str(), _T("rb"));
+		int error = _tfopen_s(&File, Filename, _T("rb"));
 
 		if (!File)
 			return DependencyNotFound;
@@ -2062,37 +2043,73 @@ int Edif::GetDependency (char *& Buffer, size_t &Size, const TCHAR * FileExtensi
 }
 
 #ifdef _WIN32
-static std::tstring GetSiblingPath (_In_z_ const TCHAR * FileExtension)
+static void GetSiblingPath (TCHAR * Buffer, const TCHAR * FileExtension)
 {
-	const std::tstring filename = std::tstring(_T(PROJECT_TARGET_NAME ".")) + FileExtension;
-	std::tstring folder(DarkEdif::GetMFXRelativeFolder(DarkEdif::GetFusionFolderType::MFXLocation));
+	TCHAR temp [MAX_PATH];
 
-	// Search beside the MFX first, then beside the executable and in Data/Runtime.
-	for (int location = 0; location < 3; ++location)
+	GetModuleFileName (hInstLib, temp, sizeof(temp)/sizeof(TCHAR));
+
+	TCHAR * Filename = temp + _tcslen(temp) - 1;
+
+	while(*Filename != '.')
+		-- Filename;
+
+	_tcscpy(++ Filename, FileExtension);
+
+	Filename = Filename + _tcslen(Filename) - 1;
+
+	while(*Filename != '\\' && *Filename != '/')
+		-- Filename;
+
+	++ Filename;
+
+	// Is the file in the directory of the MFX? (if so, use this pathname)
+	TCHAR FullFilename [MAX_PATH];
+	_tcscpy(FullFilename, temp);
+	if (!DarkEdif::FileExists(FullFilename))
 	{
-		if (location == 1)
-			folder = DarkEdif::GetRunningApplicationPath(static_cast<DarkEdif::GetRunningApplicationPathType>(
-				DarkEdif::AppFolderOnly | DarkEdif::GetSTDRTNotApp));
-		else if (location == 2)
-			folder += _T("\\Data\\Runtime");
+		// No => editor
+		TCHAR ExecutablePath [MAX_PATH];
+		GetModuleFileName (GetModuleHandle (0), ExecutablePath, sizeof(ExecutablePath)/sizeof(TCHAR));
 
-		std::tstring siblingPath = folder;
-		if (siblingPath.back() != _T('\\'))
-			siblingPath += _T('\\');
-		siblingPath += filename;
-		if (DarkEdif::FileExists(siblingPath))
-			return siblingPath;
+		{	TCHAR * Iterator = ExecutablePath + _tcslen(ExecutablePath) - 1;
+
+			while(*Iterator != '\\' && *Iterator != '/')
+				-- Iterator;
+
+			*Iterator = 0;
+		}
+
+		// Same path as the executable?
+		_stprintf_s(FullFilename, sizeof(ExecutablePath)/sizeof(TCHAR), _T("%s/%s"), ExecutablePath, Filename);
+		if (!DarkEdif::FileExists(FullFilename))
+		{
+			// No => try Data/Runtime
+			_stprintf_s(FullFilename, sizeof(ExecutablePath)/sizeof(TCHAR), _T("%s/Data/Runtime/%s"), ExecutablePath, Filename);
+			if (!DarkEdif::FileExists(FullFilename))
+			{
+				*Buffer = 0;
+				return;
+			}
+		}
 	}
-	return {};
+
+	_tcscpy(Buffer, FullFilename);
 }
 
-std::tstring Edif::GetSiblingPath (_In_z_ const TCHAR * FileExtension)
+void Edif::GetSiblingPath (TCHAR * Buffer, const TCHAR * FileExtension)
 {
-	const std::tstring extension = std::tstring(LanguageCode) + _T('.') + FileExtension;
-	std::tstring path = ::GetSiblingPath(extension.c_str());
-	if (path.empty())
-		path = ::GetSiblingPath(FileExtension);
-	return path;
+	*Buffer = 0;
+
+	TCHAR Extension[32];
+	if (_stprintf_s(Extension, std::size(Extension), _T("%s.%s"), LanguageCode, FileExtension) <= 0)
+		return DarkEdif::MsgBox::Error(_T("GetSiblingPath fail"), _T("Invalid file extension %s"), FileExtension);
+	::GetSiblingPath (Buffer, Extension);
+
+	if (*Buffer)
+		return;
+
+	::GetSiblingPath (Buffer, FileExtension);
 }
 
 #endif

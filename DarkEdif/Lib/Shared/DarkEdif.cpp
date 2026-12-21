@@ -30,9 +30,6 @@ static const _json_value * DefaultLanguageIndex()
 		return &json_value_none;
 	}
 
-	if (Edif::SDK->json.type != json_object || Edif::SDK->json.u.object.length == 0)
-		return &json_value_none;
-
 	for (unsigned int i = 0; i < Edif::SDK->json.u.object.length; ++i)
 	{
 		auto& lang = Edif::SDK->json.u.object.values[i];
@@ -44,10 +41,8 @@ static const _json_value * DefaultLanguageIndex()
 		}
 	}
 
-	// Fall back on the last entry only if it is an object.
+	// Fallback on last object
 	auto& lang = Edif::SDK->json.u.object.values[Edif::SDK->json.u.object.length - 1];
-	if (!lang.value || lang.value->type != json_object)
-		return &json_value_none;
 	StoredCurrentLanguageName = DarkEdif::UTF8ToTString(lang.name);
 	return lang.value;
 }
@@ -4033,7 +4028,7 @@ BOOL DarkEdif::DLL::DLL_EditProp(mv* mV, EDITDATA*& edPtr, unsigned int PropID)
 		// by checking data size against numImages stored in first short; if there's more data,
 		// it's image titles.
 		// Note moving frames was CF2.5, not in MMF2 SDK headers.
-		//if (jsonProp["AllowRename"sv])
+		//if (jsonProp["AllowRename"sv]) 
 		//	opts |= PictureEditOptions::CanRenameFrames | PictureEditOptions::CannotMoveFrames;
 
 		// Don't allow moving objects if image titles are set
@@ -5258,13 +5253,6 @@ void FontInfoMultiPlat::CopyFromEditFont(Extension* const ext, const DarkEdif::E
 DarkEdif::FontInfoMultiPlat::FontInfoMultiPlat(HFONT ptr) : FontInfoMultiPlat() {
 	SetFont(ptr);
 }
-#if TEXT_OEFLAG_EXTENSION && EditorBuild
-// Creates a font info pointing to an editor-font
-DarkEdif::FontInfoMultiPlat::FontInfoMultiPlat(EditDataFont& editFont) {
-	SetFont(editFont.GetWindowsLogFont().get());
-}
-#endif // TEXT_OEFLAG_EXTENSION and EditorBuild
-
 void DarkEdif::FontInfoMultiPlat::SetFont(HFONT ptr) {
 	fontHandle = ptr;
 	if (ptr != NULL)
@@ -5652,7 +5640,6 @@ bool DarkEdif::IsFusion25;
 // True if angle variables are degrees as floats, false if they are ints.
 // Ints are used in MMF2 non-Direct3D display modes.
 bool DarkEdif::IsHWAFloatAngles;
-float DarkEdif::FusionBuild;
 bool DarkEdif::Windows::IsRunningUnderWine;
 bool DarkEdif::Windows::IsRunningInReactOS;
 DarkEdif::Windows::WinOSVersion DarkEdif::Windows::OSVersion;
@@ -5727,17 +5714,15 @@ std::tstring DarkEdif::MakePathUnembeddedIfNeeded(const Extension * ext, const s
 	if (filePath.empty())
 		return _T(">File path was blank"s);
 #if _WIN32
-	// mvGetFile input path is compared to CBinaryFile::m_path[MAX_PATH] - see cncr.h
-	// This may be patched in later Fusion runtimes than 296.9 to use "\\?\".
-	if (filePath.size() >= MAX_PATH)
-		return _T(">Input file path was too long"s);
-
-	// mvGetFile documented output is MAX_PATH, it saves into Windows temp folder,
-	// which should be short enough.
-	std::tstring truePath(MAX_PATH, _T('\0'));
-	if (Edif::SDK->mV->mvGetFile(std::tstring(filePath).c_str(), truePath.data(), 0) == FALSE)
+	std::tstring truePath(MAX_PATH + 1, _T(' '));
+#ifdef _UNICODE
+	if (Edif::SDK->mV->mvGetFileW(std::tstring(filePath).c_str(), truePath.data(), 0) == FALSE)
+#else
+	if (Edif::SDK->mV->mvGetFileA(std::tstring(filePath).c_str(), truePath.data(), 0) == FALSE)
+#endif
 		return _T(">mvGetFile returned false"s);
-	truePath.resize(_tcslen(truePath.c_str()));
+	else // trim extra space
+		truePath.resize(_tcslen(truePath.c_str()));
 #elif defined(__ANDROID__)
 	// Call `String darkedif_jni_makePathUnembeddedIfNeeded(String)` Java function
 	static jmethodID getEventIDMethod;
@@ -7026,18 +7011,7 @@ postLoop:
 	}
 	return error;
 }
-
-#endif // _WIN32, !NOPROPS
-
-#ifdef _WIN32
-// Used in event generation; indicates CF 296.09+
-extern bool windowsRuntimeSavesActionContext;
-// True if build 292.02+, where CF2.5+ was released.
-// Whether that build has the rhChildEventToExecute variable is not proven yet.
-extern bool windowsRuntimeHasChildEvents;
-// For GetFileVersionInfo
-#pragma comment (lib, "Version.lib")
-#endif
+#endif // _WIN32
 
 static bool didLateInit = false;
 void DarkEdif::LateInit(Extension* ext)
@@ -7083,58 +7057,17 @@ void DarkEdif::LateInit(Extension* ext)
 				// It's a tiny 0-image app anyway. Log so ext dev knows if they are reliant on CF2.5+.
 				if (!IsFusion25Plus)
 					LOGW(_T("App has no images; can't check for CF2.5+ DLC reliably. Add an Active. Assuming not CF2.5+.\n"));
+				return;
 			}
-			else
-			{
-				// Otherwise, some other error happened and Fusion refused to give us the image. Hard fail.
-				// No actual error info available from what I know.
-				LOGF(_T("Failed to read image bank; unknown error.\n"));
-			}
+
+			// Otherwise, some other error happened and Fusion refused to give us the image. Hard fail.
+			// No actual error info available from what I know.
+			LOGF(_T("Failed to read image bank; unknown error.\n"));
 		}
-		else
-		{
-			// If LZX compression was used, then it's CF2.5+; if not, it's not
-			IsFusion25Plus = (firstImg.imgFlags & Img::Flags::LZX) == Img::Flags::LZX;
-		}
+
+		// If LZX compression was used, then it's CF2.5+; if not, it's not
+		IsFusion25Plus = (firstImg.imgFlags & Img::Flags::LZX) == Img::Flags::LZX;
 	}
-
-	FusionBuild = (float)(Edif::SDK->mV->mvGetVersion() & MMFBUILD_MASK);
-	{
-		LPBYTE adfifo;
-		VS_FIXEDFILEINFO* lpVfifo;
-		DWORD dwHnd = 0;
-		// Read the sub-build from Fusion mmfs2.dll at runtime; this expects that mmfs2.dll
-		// is in same folder as MFX, which is true for all built EXEs, but not
-		std::tstring fileToVerRead;
-		if (RunMode == MFXRunMode::BuiltEXE)
-		{
-			fileToVerRead = DarkEdif::GetMFXRelativeFolder(DarkEdif::GetFusionFolderType::MFXLocation);
-			fileToVerRead += _T("mmfs2.dll"sv);
-		}
-		else // Otherwise use the running EXE; it's either mmf2[u] or edrt
-			fileToVerRead = DarkEdif::GetRunningApplicationPath(DarkEdif::GetRunningApplicationPathType::FullPath);
-
-		unsigned int lsize = GetFileVersionInfoSize(fileToVerRead.c_str(), &dwHnd);
-		if (lsize != 0 && (adfifo = (LPBYTE)malloc(lsize)) != NULL)
-		{
-			if (GetFileVersionInfo(fileToVerRead.c_str(), dwHnd, lsize, adfifo) &&
-				VerQueryValue(adfifo, _T("\\"), (void**)&lpVfifo, &lsize))
-			{
-				// mmfs2.dll major version doesn't match mvGetVersion()
-				assert(HIWORD(lpVfifo->dwFileVersionLS) == (int)FusionBuild);
-
-				FusionBuild += ((float)LOWORD(lpVfifo->dwFileVersionLS)) / 100.0f;
-			}
-			free(adfifo);
-		}
-	}
-
-	// TODO: Confirm earliest build when context was saved; it's in 296.09, not in MMF2's 258.2
-	windowsRuntimeSavesActionContext = FusionBuild >= 296.09f;
-	// IsFusion25Plus is a little risky for zero-image apps, but we'll assume non-production
-	windowsRuntimeHasChildEvents = FusionBuild >= 292.02f && DarkEdif::IsFusion25Plus;
-
-	assert(FusionBuild > 200.0f);
 #else
 	// I have not seen any non-Windows runtime code that indicates it checks for CF2.5+ at all.
 	// In Android, the chunk 0x224F is not read, the sample channel count is hardcoded to 48,

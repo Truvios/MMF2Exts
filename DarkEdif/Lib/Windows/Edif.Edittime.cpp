@@ -396,9 +396,10 @@ void AddDirectory(std::tstring &From, std::tstring &To)
 void FusionAPI PrepareFlexBuild(mv * pMV, EDITDATA * edPtr, const wchar_t * wTempFolder)
 {
 #pragma DllExportHint
-	const std::tstring FlashFolderPath = Edif::GetSiblingPath(_T("Flash"));
+	TCHAR FlashFolderPath[MAX_PATH];
+	Edif::GetSiblingPath(FlashFolderPath, _T("Flash"));
 
-	if (FlashFolderPath.empty())
+	if (!*FlashFolderPath)
 		return;
 
 	TCHAR * TempFolder;

@@ -9,28 +9,21 @@ LONG WINAPI UnhandledExceptionCatcher(PEXCEPTION_POINTERS pExceptionPtrs)
 	}
 
 
-	// Try get last event line during crash. Not guaranteed we can.
-	int evtNum = -1;
-
-	const bool isMainThread = DarkEdif::MainThreadID == std::this_thread::get_id();
-	if (isMainThread)
+	// Run On Unhandled Exception event.
+	// It may encounter issues if the MMF2 runtime has crashed. In which case do the best we can.
+	try
 	{
-		// It may encounter issues if the Fusion runtime has crashed. In which case do the best we can.
-		try
-		{
-			evtNum = DarkEdif::GetCurrentFusionEventNum(GlobalExt);
-			GlobalExt->Runtime.GenerateEvent(2);
-		}
-		catch (...)
-		{
-			GlobalExt->OutputNow(5, -1, "Error generating event, this new exception was ignored.");
-		}
+		GlobalExt->Runtime.GenerateEvent(2);
+	}
+	catch (...)
+	{
+		GlobalExt->OutputNow(5, -1, "Error generating event, this new exception was ignored.");
 	}
 
 	std::stringstream str;
 
 	// Create minidump
-	if (!GlobalExt->data->miniDumpPath.empty())
+	if (GlobalExt->data->miniDumpPath.size() > 0)
 	{
 		HANDLE dumpFile = CreateFile(GlobalExt->data->miniDumpPath.c_str(), GENERIC_READ | GENERIC_WRITE,
 			NULL, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -39,23 +32,23 @@ LONG WINAPI UnhandledExceptionCatcher(PEXCEPTION_POINTERS pExceptionPtrs)
 		if (dumpFile != NULL && dumpFile != INVALID_HANDLE_VALUE)
 		{
 			MINIDUMP_EXCEPTION_INFORMATION mdei;
-			mdei.ClientPointers = FALSE;
-			mdei.ExceptionPointers = pExceptionPtrs;
-			mdei.ThreadId = GetCurrentThreadId();
+			mdei.ClientPointers	 = FALSE;
+			mdei.ExceptionPointers  = pExceptionPtrs;
+			mdei.ThreadId			= GetCurrentThreadId();
 
 			if (!MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dumpFile,
 				(MINIDUMP_TYPE)GlobalExt->data->miniDumpType,
 				(pExceptionPtrs != 0) ? &mdei : 0, NULL, NULL))
 			{
-				str << "MiniDumpWriteDump() function failed. Error ["sv << GetLastError() << "] occured."sv;
-				GlobalExt->OutputNow(5, evtNum, str.str().c_str());
-				GlobalExt->OutputNow(5, evtNum, "This error can be located from http://msdn.microsoft.com/en-us/library/ms681381(v=vs.85).aspx.");
-				GlobalExt->OutputNow(5, evtNum, "Please confirm your settings of the minidump.");
+				str << "MiniDumpWriteDump() function failed. Error [" << GetLastError() << "] occured.";
+				GlobalExt->OutputNow(5, -1, str.str().c_str());
+				GlobalExt->OutputNow(5, -1, "This error can be located from http://msdn.microsoft.com/en-us/library/ms681381(v=vs.85).aspx.");
+				GlobalExt->OutputNow(5, -1, "Please confirm your settings of the minidump.");
 			}
 			else // Minidump write successful
 			{
-				str << "Minidump created at path ["sv << DarkEdif::TStringToUTF8(GlobalExt->data->miniDumpPath) << "]."sv;
-				GlobalExt->OutputNow(5, evtNum, str.str().c_str());
+				str << "Minidump created at path [" << DarkEdif::TStringToUTF8(GlobalExt->data->miniDumpPath) << "].";
+				GlobalExt->OutputNow(5, -1, str.str().c_str());
 				str.str("");
 			}
 
@@ -63,22 +56,21 @@ LONG WINAPI UnhandledExceptionCatcher(PEXCEPTION_POINTERS pExceptionPtrs)
 		}
 		else // Minidump file couldn't be opened
 		{
-			str << "CreateFile failed. Error ["sv << GetLastError() << "] occured."sv;
-			GlobalExt->OutputNow(5, evtNum, str.str().c_str());
-			str.str(std::string());
+			str << "CreateFile failed. Error [" << GetLastError() << "] occured.";
+			GlobalExt->OutputNow(5, -1, str.str().c_str());
+			str.str("");
 		}
 	}
 
 	// Starting statment
-	str << "Unhandled exception occured in the Fusion program at address 0x"sv
-		<< (void*)pExceptionPtrs->ExceptionRecord->ExceptionAddress
-		<< (isMainThread ? " in main thread"sv : " in secondary thread"sv)
-		<< '.';
-	GlobalExt->OutputNow(5, evtNum, str.str().c_str());
+	str << "*** Crash occured in the MMF2 program at address 0x"
+				<< (void *)pExceptionPtrs->ExceptionRecord->ExceptionAddress
+				<< " ***";
+	GlobalExt->OutputNow(5, -1, str.str().c_str());
 	if (GlobalExt->data->fileHandle)
-		str.str(std::string());
+		str.str("");
 	else
-		str << "\r\n"sv;
+		str << "\r\n";
 
 	bool NoHandling = false;
 	switch (pExceptionPtrs->ExceptionRecord->ExceptionCode)
