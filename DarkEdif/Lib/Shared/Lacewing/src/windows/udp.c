@@ -298,7 +298,9 @@ static void udp_socket_completion (void * tag, OVERLAPPED * _overlapped,
 			list_remove(udp_overlapped, ctx->pending_receives, overlapped);
 
 			// read_completed may free ctx (and thus return true); if not, post more receives
-			if (!read_completed(ctx) && error == 0)
+			// Repost on transient per-datagram errors (e.g. ICMP Port Unreachable 1234) so receives_posted cannot drain to 0.
+			if (!read_completed(ctx) && (error == 0 || error == ERROR_PORT_UNREACHABLE ||
+				error == WSAECONNRESET || error == ERROR_MORE_DATA || error == WSAEMSGSIZE))
 				post_receives(ctx);
 			break;
 		}
@@ -394,6 +396,17 @@ void lw_udp_host_filter (lw_udp ctx, lw_filter filter)
 	// Not available on WinXP, but all IPv6 stuff is half-baked there
 	ctx->WSASendMsgPtr = compat_WSASendMsg(ctx->socket);
 	ctx->WSARecvMsgPtr = compat_WSARecvMsg(ctx->socket);
+
+	// Disable Windows SIO_UDP_CONNRESET so remote ICMP Port Unreachable (1234) replies do not fail WSARecvFrom.
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
+	{
+		BOOL bNewBehavior = FALSE;
+		DWORD dwBytesReturned = 0;
+		WSAIoctl(ctx->socket, SIO_UDP_CONNRESET, &bNewBehavior, sizeof(bNewBehavior),
+			NULL, 0, &dwBytesReturned, NULL, NULL);
+	}
 
 	ctx->pump_watch = lw_pump_add (ctx->pump, (HANDLE) ctx->socket, "lw_udp_host", ctx, udp_socket_completion);
 
