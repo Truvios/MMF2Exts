@@ -79,8 +79,8 @@ struct relayserverinternal
 		handlerchannel_close	= 0;
 		handlernameset			= 0;
 
-		numTotalClientsPerIP = 5;
-		numPendingConnectsPerIP = 2;
+		numTotalClientsPerIP = 1000;
+		numPendingConnectsPerIP = 500;
 
 		welcomemessage = std::string();
 
@@ -113,7 +113,7 @@ struct relayserverinternal
 
 		// 7 seconds to send UDPHello after connect; this should be higher than the client's UDP Hello timeout,
 		// which was introduced in Blue Client b106.
-		udpMaxHelloTimeMS = 7 * 1000;
+		udpMaxHelloTimeMS = INT32_MAX;
 
 		// Some buggy client versions don't close their connection on end of app, forcing the app to stay
 		// alive. We can't force them to close, but we can disconnect them.
