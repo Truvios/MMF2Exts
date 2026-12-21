@@ -1,0 +1,44 @@
+name: Build Bluewing Server MFX
+
+on:
+  push:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build Edittime Unicode (Win32)
+        run: |
+          msbuild "DarkEdif\Bluewing Server\Bluewing Server.Windows.vcxproj" /p:Configuration="Edittime Unicode" /p:Platform=Win32 /m
+
+      - name: Build Runtime Unicode (Win32)
+        run: |
+          msbuild "DarkEdif\Bluewing Server\Bluewing Server.Windows.vcxproj" /p:Configuration="Runtime Unicode" /p:Platform=Win32 /m
+
+      - name: Collect MFX artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\Extensions\Unicode | Out-Null
+          New-Item -ItemType Directory -Force -Path dist\Data\Runtime\Unicode | Out-Null
+          Get-ChildItem -Path "DarkEdif" -Recurse -Filter "*.mfx" | ForEach-Object {
+            Write-Host "Found MFX: $($_.FullName) ($($_.Length) bytes)"
+          }
+          $edit = Get-ChildItem -Path "DarkEdif" -Recurse -Filter "*.mfx" | Where-Object { $_.FullName -match "Edittime" -or $_.FullName -match "Extensions" } | Select-Object -First 1
+          $rt   = Get-ChildItem -Path "DarkEdif" -Recurse -Filter "*.mfx" | Where-Object { $_.FullName -match "Runtime" } | Select-Object -First 1
+          if ($edit) { Copy-Item $edit.FullName "dist\Extensions\Unicode\LacewingRelayServer.mfx" -Force }
+          if ($rt)   { Copy-Item $rt.FullName   "dist\Data\Runtime\Unicode\LacewingRelayServer.mfx" -Force }
+          Get-ChildItem -Path dist -Recurse -File | Format-Table FullName, Length
+
+      - name: Upload Bluewing Server MFX
+        uses: actions/upload-artifact@v4
+        with:
+          name: bluewing-server-mfx
+          path: dist/
