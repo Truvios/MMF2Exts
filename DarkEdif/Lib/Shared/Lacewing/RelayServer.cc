@@ -79,8 +79,8 @@ struct relayserverinternal
 		handlerchannel_close	= 0;
 		handlernameset			= 0;
 
-		numTotalClientsPerIP = 1000;
-		numPendingConnectsPerIP = 500;
+		numTotalClientsPerIP = 100000;
+		numPendingConnectsPerIP = 100000;
 
 		welcomemessage = std::string();
 
