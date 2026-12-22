@@ -6,7 +6,7 @@
 		"About": {
 			"Name": "Phi Object",
 			"Author": "Darkwire Software",
-			"Copyright": "Copyright \u00A9 2026 by Darkwire Software",
+			"Copyright": "Copyright \u00A9 2025 by Darkwire Software",
 			"Comment": "Retrieves extra details from Fusion runtime and objects, as well as the OS. (b%i)",
 			"Help": "",
 			"URL": "https://dark-wire.com"
@@ -37,8 +37,7 @@
 		"ConditionMenu": [
 			[ 0, "On error" ],
 			[ "Fusion",
-				[ 1, "Is this frame running in a subapp?"],
-				[ 5, "Is this app running in Fusion?" ]
+				[ 1, "Is this frame running in a subapp?"]
 			],
 			[ "System info",
 				[ 2, "OS perm: Does user have access?"],
@@ -80,9 +79,7 @@
 					[ 25, "Get app root folder" ]
 				],
 				[ "CPU",
-					[ 20, "Get CPU temperature (C)", true ],
-					[ 27, "Get CPU processor count", true ],
-					[ 28, "Get CPU core count", true ]
+					[ 20, "Get CPU temperature (C)", true ]
 				],
 				[ "Discrete ACL loop entry",
 					[ 21, "Account name" ],
@@ -209,9 +206,6 @@
 			},
 			{
 				"Title": "%o: Discard object selection"
-			},
-			{
-				"Title": "%o: Is this app running in Fusion?"
 			}
 		],
 		"Expressions": [
@@ -388,14 +382,6 @@
 			{
 				"Title": "NetworkType$(",
 				"Returns": "Text"
-			},
-			{
-				"Title": "GetCPUProcessorCount(",
-				"Returns": "Integer"
-			},
-			{
-				"Title": "GetCPUCoreCount(",
-				"Returns": "Integer"
 			}
 		]
 	}

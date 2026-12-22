@@ -233,7 +233,7 @@ const TCHAR * Extension::Lacewing_Version()
 #ifdef _UNICODE
 		str << _T("Unicode ");
 #endif
-		str << _T("reimpl b") << lacewing::relayserver::buildnum << _T(".3 (Replit Agent revision)");
+		str << _T("reimpl b") << lacewing::relayserver::buildnum << _T(".4 (Replit Agent 2025-base)");
 		_tcscpy_s(version, std::size(version), str.str().c_str());
 	}
 	return Runtime.CopyString(version);
@@ -250,7 +250,9 @@ const TCHAR * Extension::Client_IP()
 		return Runtime.CopyString(_T(""));
 	}
 
-	return Runtime.CopyString(DarkEdif::UTF8ToTString(selClient->getaddress()).c_str());
+	char addr[64];
+	lw_addr_prettystring(selClient->getaddress().data(), addr, 64);
+	return Runtime.CopyString(DarkEdif::ANSIToTString(addr).c_str());
 }
 unsigned int Extension::Port()
 {

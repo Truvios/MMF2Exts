@@ -38,8 +38,8 @@
 #include <stddef.h>
 // Include std::string_view
 #include <string_view>
-// Include assert(x) preprocessor macro; if x is false, it aborts the app. No-op on Release builds.
-#include <assert.h>
+// vardiac args
+#include <stdarg.h>
 
 // Activate the ""s and ""sv string literals (C++17)
 using namespace std::string_literals;
@@ -64,77 +64,25 @@ using namespace std::string_view_literals;
 		lhs = static_cast<EnumClassType>(static_cast<std::underlying_type<EnumClassType>::type>(lhs) & static_cast<std::underlying_type<EnumClassType>::type>(rhs)); \
 		return lhs; \
 	} \
-	EnumClassType constexpr static operator~(EnumClassType en) { \
-		return static_cast<EnumClassType>(~static_cast<std::underlying_type<EnumClassType>::type>(en)); \
+	EnumClassType constexpr static operator~(EnumClassType &en) { \
+		en = static_cast<EnumClassType>(~static_cast<std::underlying_type<EnumClassType>::type>(en)); \
+		return en; \
 	}
 
-
-// ==================================================================================================
-// Preprocessor expansion macros
-// Two-step expansion macros, used to expand a preprocessor define into its full size.
-// If you do foo(abc ## __LINE__), C/C++ will expand to foo(abc__LINE__), not foo(abc89).
-// ==================================================================================================
-
-// Final one-step of two-step DE_CONCAT(a,b) macro
-#define DE_1CONCAT(a,b) a##b
-// Final one-step of two-step DE_STRIFY(str) macro
-#define DE_1STRIFY(X) #X
-
-// Expands and concats two macros together; DE_CONCAT(123,abc) becomes 123abc
-#define DE_CONCAT(a,b) DE_1CONCAT(a,b)
-// Expands the passed param and makes it into a string literal; DE_STRIFY(__LINE__) becomes "101"
-#define DE_STRIFY(X) DE_1STRIFY(X)
-
-// ==================================================================================================
-// printf-like helpers for code-analysis and pointer output
-// ==================================================================================================
-
-// Include support for C style vardiac args, such as printf
-#include <stdarg.h>
-
-// Allows the compiler to check printf format matches parameters. See DarkEdif help file.
+// allows the compiler to check printf format matches parameters
 #ifdef _MSC_VER
-	// Defined inside a C printf-style function declaration + definition to allow code analysers to check argument types.
 	#define PrintFHintInside _In_z_ _Printf_format_string_
-	// Defined after a C printf-style function declaration to allow code analysers to check the %x are correct type
-	// @param formatParamIndex 1-based index of format string parameter
-	// @param dotsParamIndex 1-based index of first variadic parameter; if va_list style, put 0
-	#define PrintFHintAfter(formatParamIndex,dotsParamIndex)
-#elif defined(__GNUC__) && !defined (__INTELLISENSE__)
+	#define PrintFHintAfter(formatParamIndex,dotsParamIndex) /* no op */
+#elif defined(__clang__) && !defined (__INTELLISENSE__)
 	#define PrintFHintInside /* no op */
-	// Defined after a C printf-style function declaration to allow code analysers to check the %x are correct type
-	#define PrintFHintAfter(formatParamIndex,dotsParamIndex) __attribute__((format(printf, formatParamIndex, dotsParamIndex)))
+	// Where formatParamIndex is 1-based index of the format param, and dots is the 1-based index of ...
+	// Note class member functions should include the "this" pointer in the indexing.
+	// You can use 0 for dotsParamIndex for vprintf-like format instead.
+	#define PrintFHintAfter(formatParamIndex,dotsParamIndex) __printflike(formatParamIndex, dotsParamIndex)
 #else
-	// Defined inside a C printf-style function declaration + definition to allow code analysers to check argument types.
 	#define PrintFHintInside /* no op */
-	// Defined after a C printf-style function declaration to allow code analysers to check the %x are correct type
-	// @param formatParamIndex 1-based index of format param in the printf-like func declaration
-	// @param dotsParamIndex 1-based index of first variadic arg in the printf-like func declaration; if va_list style, 0
 	#define PrintFHintAfter(formatParamIndex,dotsParamIndex) /* no op */
 #endif
-
-// Define the PRI PTR macros
-#include <inttypes.h>
-
-#if !defined(UINTPTR_MAX) || !defined(UINT32_MAX) || (UINTPTR_MAX != UINT32_MAX && UINTPTR_MAX != UINT64_MAX)
-#error Missing pointers or unrecognised pointer width
-#elif UINTPTR_MAX == UINT32_MAX
-// Width of a pointer in bytes. For use as a part of 0x output in printf-style functions,
-// e.g. printf("0x" DE_PTRLEN PRIxPTR, ptr);
-#define DE_PTRHEXLEN "8"
-#elif UINTPTR_MAX == UINT64_MAX
-// Width of a pointer in bytes. For use as a part of 0x output in printf-style functions,
-// e.g. printf("0x" DE_PTRLEN PRIxPTR, ptr);
-#define DE_PTRHEXLEN "16"
-#endif
-// printf format string for zero-padded pointer in lowercase hex, 0x prefix, zero-padded to full width
-#define DE_PRIxPTR DE_PTRHEXLEN PRIxPTR
-// printf format string for zero-padded pointer in uppercase hex, 0x prefix, zero-padded to full width
-#define DE_0xPRIXPTR "0x%0" DE_PTRHEXLEN PRIXPTR
-
-// ==================================================================================================
-// Editor and runtime flags
-// ==================================================================================================
 
 // Editor and runtime flags telling Fusion runtime your ext capacity,
 // and what its RUNDATA should implement. Note that in DarkEdif, all RUNDATA
@@ -332,19 +280,8 @@ enum class TextCapacity : std::uint32_t {
 };
 enum_class_is_a_bitmask(TextCapacity);
 
-// ==================================================================================================
-// DarkEdif logging and macros.
-//
-// These are printf-based, and expect a newline at end:
-// LOGI(_T("Some text with variable: %d\n"), 50);
-//
-// Log levels are based on the ANDROID_LOG_XXX enum; in order of highest to lowest severity:
-// LOGF, LOGE, LOGW, LOGI, LOGD, LOGV.
-//
-// DARKEDIF_LOG_MIN_LEVEL can be set by preprocessor. Default for Release is Info+, Debug is Debug+.
-// If min level is higher than the LOGX() level, then it will not be in output code at all.
-// OutputDebugStringA() is equivalent to LOGI() with a prefix.
-// ================================================================================================== */
+// These are based on the ANDROID_LOG_XXX enum.
+
 #define DARKEDIF_LOG_VERBOSE 2
 #define DARKEDIF_LOG_DEBUG 3
 #define DARKEDIF_LOG_INFO 4
@@ -353,78 +290,62 @@ enum_class_is_a_bitmask(TextCapacity);
 #define DARKEDIF_LOG_FATAL 7
 namespace DarkEdif {
 	void Log(int logLevel, PrintFHintInside const TCHAR* msgFormat, ...) PrintFHintAfter(2,3);
-	[[noreturn]] void LOGFInternal(PrintFHintInside const TCHAR* msgFormat, ...) PrintFHintAfter(1, 2);
+	[[noreturn]] void LOGF(PrintFHintInside const TCHAR* msgFormat, ...) PrintFHintAfter(1, 2);
 }
 
 #ifndef DARKEDIF_LOG_MIN_LEVEL
 	#ifdef _DEBUG
 		#define DARKEDIF_LOG_MIN_LEVEL DARKEDIF_LOG_DEBUG
 	#else
-		#define DARKEDIF_LOG_MIN_LEVEL DARKEDIF_LOG_INFO
+		#define DARKEDIF_LOG_MIN_LEVEL DARKEDIF_LOG_WARN
 	#endif
 #endif
 
 #if (DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_VERBOSE)
-	// Logs with verbose level severity to debugger output window or Android logcat.
-	// Intended for high-volume logging only during extreme debugging scenarios.
-	#define LOGV(...) DarkEdif::Log(DARKEDIF_LOG_VERBOSE, __VA_ARGS__)
+	#define LOGV(x,...) DarkEdif::Log(DARKEDIF_LOG_VERBOSE, x, ##__VA_ARGS__)
 #else
-	// Logs with verbose level severity. (verbose level is disabled in current project config)
-	// Intended for high-volume logging only during extreme debugging scenarios.
-	#define LOGV(...) (void)0
+	#define LOGV(x,...) (void)0
 #endif
 #if (DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_DEBUG)
-	// Logs with debug level severity to debugger's output window or Android logcat.
-	// Intended for logging that is only relevant in debugging, not notable during release builds.
-	#define LOGD(...) DarkEdif::Log(DARKEDIF_LOG_DEBUG, __VA_ARGS__)
+	#define LOGD(x,...) DarkEdif::Log(DARKEDIF_LOG_DEBUG, x, ##__VA_ARGS__)
 #else
-	// Logs with debug level severity. (debug level is disabled in current project config)
-	// Intended for logging that is only relevant in debugging, not notable during release builds.
-	#define LOGD(...) (void)0
+	#define LOGD(x,...) (void)0
 #endif
 #if (DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_INFO)
-	// Logs with information level severity to debugger's output window or Android logcat.
-	// Intended for logging that is relevant in debugging or release builds.
-	#define LOGI(...) DarkEdif::Log(DARKEDIF_LOG_INFO, __VA_ARGS__)
+	#define LOGI(x,...) DarkEdif::Log(DARKEDIF_LOG_INFO, x, ##__VA_ARGS__)
 #else
-	// Logs with information level severity. (information level is disabled in current project config)
-	// Intended for logging that is relevant in debugging or release builds.
-	#define LOGI(...) (void)0
+	#define LOGI(x,...) (void)0
 #endif
 #if (DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_WARN)
-	// Logs with warning level severity to debugger's output window or Android logcat.
-	// Intended for scenarios that MAY indicate an error or bad state.
-	#define LOGW(...) DarkEdif::Log(DARKEDIF_LOG_WARN, __VA_ARGS__)
+	#define LOGW(x,...) DarkEdif::Log(DARKEDIF_LOG_WARN, x, ##__VA_ARGS__)
 #else
-	// Logs with warning level severity. (warning level is disabled in current project config)
-	// Intended for scenarios that MAY indicate an error or bad state.
-	#define LOGW(...) (void)0
+	#define LOGW(x,...) (void)0
 #endif
 #if (DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_ERROR)
-	// Logs with error level severity to debugger's output window or Android logcat.
-	// Intended for scenarios that indicate a non-fatal error.
-	#define LOGE(...) DarkEdif::Log(DARKEDIF_LOG_ERROR, __VA_ARGS__)
+	#define LOGE(x,...) DarkEdif::Log(DARKEDIF_LOG_ERROR, x, ##__VA_ARGS__)
 #else
-	// Logs with error level severity. (error level is disabled in current project config)
-	// Intended for scenarios that indicate a non-fatal error.
-	#define LOGE(...) (void)0
+	#define LOGE(x,...) (void)0
 #endif
 
-// Logs with fatal level severity to debugger's output window or Android logcat,
-// then aborts the app. Does not return to caller.
-// On Windows, creates a modal message box between logging and app quit.
-#define LOGF(...) DarkEdif::LOGFInternal(__VA_ARGS__)
+// objInfoList::name size, define copied from original SDK
+#ifndef OINAME_SIZE
+	#define	OINAME_SIZE			24
+#endif	// OINAME_SIZE
 
 // Tells the compiler not to generate any default constructor/destructor for this class
 #define NO_DEFAULT_CTORS_OR_DTORS(className) \
 	className() = delete; \
 	~className() = delete; \
+	className(className&) = delete; \
 	className(className&&) = delete; \
-	className(const className&) = delete;
+	className(const className&) = delete; \
+	className(const className&&) = delete;
 #define NO_DEFAULT_CTORS(className) \
 	className() = delete; \
+	className(className&) = delete; \
 	className(className&&) = delete; \
-	className(const className&) = delete;
+	className(const className&) = delete; \
+	className(const className&&) = delete;
 
 struct extHeader final
 {
@@ -569,12 +490,11 @@ struct RunObject;
 
 // Generic class for reading actions, conditions and expression parameters
 struct ACEParamReader {
-	virtual float GetFloatParam(int i) = 0;
-	virtual const TCHAR* GetStringParam(int i) = 0;
-	virtual int GetIntegerParam(int i, Params type) = 0;
+	virtual float GetFloat(int i) = 0;
+	virtual const TCHAR* GetString(int i) = 0;
+	virtual int GetInteger(int i, Params type) = 0;
 	// Returns RunObject * for Action, qualifier or singular OI for Condition
-	// @remarks Can't be GetObject due to fighting Windows functions
-	virtual long GetObjectParam(int i) = 0;
+	virtual long GetObject(int i) = 0;
 };
 
 // Definition of conditions / actions flags
@@ -626,10 +546,7 @@ enum_class_is_a_bitmask(REFLAG);
 // Maximum number of qualifiers an object can have
 #define MAX_QUALIFIERS 8
 
-#ifndef OINAME_SIZE
-	// objInfoList::name size, including null terminator
-	#define	OINAME_SIZE			24
-#endif	// OINAME_SIZE
+#define LOGF(x, ...) DarkEdif::LOGFInternal(x, ##__VA_ARGS__)
 
 // Useful functions
 #include <thread>
@@ -692,22 +609,8 @@ enum class RunSpriteFlag : std::uint16_t {
 	Rotate_Antialias = 0x10,
 	// Object is visible, flashing accounted for, layer visibility not accounted for - overridden by Hidden flag
 	Visible = 0x20,
-
-#ifndef __JAVASCRIPT__
-	// For runtime use only: Object's effect has been constructed in runtime side
-	// Value used differently in JS based runtimes
+	// Runtime use only: Object's effect has been constructed in runtime side
 	Created_Effect = 0x40
-#else // JavaScript-based runtime
-	// Probably JS based CSprite and CRSpr flags were conflated,
-	// as Rambo is SF_RAMBO, in non-JS based, used in CSprite sprFlags only,
-
-	// RSFLAG_RAMBO: HTML5/UWP: Enables collision detection,
-	// used in place of CSprite.sprFlags and its SpriteFlag::Rambo
-	Rambo = 0x40,
-	// RSFLAG_COLBOX: HTML5/UWP: Collision based on rectangle, not fine collision,
-	// used in place of CSprite.sprFlags and its SpriteFlag::Rambo
-	CollisionBox = 0x80,
-#endif // JavaScript
 }; // RSFLAG_XX enum
 enum_class_is_a_bitmask(RunSpriteFlag);
 
@@ -775,100 +678,3 @@ enum class BlitOperation {
 };
 enum_class_is_a_bitmask(BlitOperation);
 
-
-// Sprite flags (SF_XX enum)
-// @remarks Source: a list of defines, gathered from CSprite.java/m/h
-enum class SpriteFlag : std::uint32_t
-{
-#ifndef __APPLE__
-	// SF_RAMBO: Flag for "collides into everyone".
-	// Different value in iOS/Mac.
-	// Seems to decide if collision checks are run,
-	// but in Android is usually reset to true by movements.
-	Rambo = 0x00000001,
-#else // Apple
-	// SF_TOKILL: Marked for destruction
-	// Different value in Windows/Android.
-	ToKill = 0x00000001,
-#endif // Apple
-	// SF_RECALCSURF: Recalculates surface (if rotated or stretch)
-	// Commented out in Android/iOS, may not be used anymore
-	RecalcSurf = 0x00000002,
-	// SF_PRIVATE: Internal flag used for fade destruction
-	Private = 0x00000004,
-	// SF_INACTIF: Inactive: redraw only if intersecting another object
-	Inactive = 0x00000008,
-	// SF_TOHIDE: Marked for hiding
-	ToHide = 0x00000010,
-#ifdef __APPLE__
-	// SF_RAMBO: Flag for "collides into everyone".
-	// Different value in Windows/Android.
-	// Seems to decide if collision checks are run,
-	// but in Android is usually reset to true by movements.
-	Rambo = 0x00000020,
-#else // not Apple
-	// SF_TOKILL: Marked for destruction
-	// Different value in iOS/Mac.
-	ToKill = 0x00000020,
-#endif // not Apple
-
-	// SF_REAF: Marked for redraw
-	Redraw = 0x00000040,
-	// SF_HIDDEN: Currently hidden by set invisible; see Disabled flag
-	Hidden = 0x00000080,
-	// SF_COLBOX: Use bounding-box collision detection, rather than fine collision
-	BoxCollision = 0x00000100,
-	// SF_NOSAVE: Do not save background
-	NoBackgroundSave = 0x00000200,
-	// SF_FILLBACK: Fill background with solid color
-	FillBackgroundWithColor = 0x00000400,
-	// SF_DISABLED: Indicates alpha/semi-transp value shows full transparency; also see flag
-	Disabled = 0x00000800,
-	// SF_REAFINT: Redraw internal-use flag (seems only to be turned off in runtimes)
-	Redraw_Internal = 0x00001000,
-	// SF_OWNERDRAW: Drawn by owner, not by runtime rendering sprImg. See also RunSpriteFlag::OwnerDraw.
-	OwnerDraw = 0x00002000,
-	// SF_OWNERSAVE: Background save handled by owner.
-	// @remarks See OEFLAGS::INTERNAL_BACK_SAVE, and HeaderObject::hoBackSave.
-	OwnerBackgroundSave = 0x00004000,
-	// SF_FADE: Internal flag indicating fade
-	Fade = 0x00008000,
-	// SF_OBSTACLE: Obstacle
-	Obstacle = 0x00010000,
-	// SF_PLATFORM: Platform
-	Platform = 0x00020000,
-	// SF_BACKGROUND: Backdrop object
-	Background = 0x00080000,
-	// SF_SCALE_RESAMPLE: Resample when scaling
-	ScaleResample = 0x00100000,
-	// SF_ROTATE_ANTIA: Antialias when rotating
-	Rotate_Antialis = 0x00200000,
-	// SF_NOHOTSPOT: Ignore hotspot/origin
-	NoHotspot = 0x00400000,
-	// SF_OWNERCOLMASK: Owner-drawn sprite provides collision mask
-	OwnerDrawn_CollisionMask = 0x00800000,
-	// SF_UPDATECOLLIST: Update collision list
-	UpdateCollisionList = 0x10000000,
-
-#if defined(__APPLE__)
-	// SF_NOKILLDATA: iOS/Mac: Does not kill the sprite data when killing the sprite.
-	// Only checked for when OwnerDraw is also set, in CSpriteGen::KillSprite()
-	NoKillData = 0x20000000,
-
-	// Notes for posterity
-#elif 0
-	// SF_ANTIALIASING: Android: Antialias when rendering
-	// iOS/Mac use NoKillData for this value.
-	// May be a typo and meant to be BlitOperation::Antialias,
-	// as EFFECTFLAG_ANTIALIAS is also defined there to the same value,
-	// and both are stored in rsCreationFlags.
-	// @remarks Android does not seem to reference SF_ANTIALIASING or SF_NOKILLDATA
-	// in the runtime java files. It may be used in the display SOs.
-	// Note that Android display doesn't implement GetRunObjectSurface,
-	// so possibly that's the difference.
-	Antialiasing = 0x20000000,
-	// SF_TRUEOBJECT: XNA: Used with software QuickDisplay drawing
-	TrueObject = 0x20000000,
-#endif
-};
-enum_class_is_a_bitmask(SpriteFlag);

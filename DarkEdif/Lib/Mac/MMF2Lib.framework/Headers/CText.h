@@ -17,8 +17,6 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 * IN THE SOFTWARE.
 */
-#pragma once
-
 //----------------------------------------------------------------------------------
 //
 // CText : Objet string
@@ -74,15 +72,3 @@ class CRenderer;
 -(BOOL)txtChange:(int)num;
 
 @end
-
-#import "CObjectCommon.h"
-#import "CCreateObjectInfo.h"
-#import "CImageBank.h"
-#import "CSprite.h"
-#import "CMask.h"
-#import "CValue.h"
-#import "CFontInfo.h"
-#import "CBitmap.h"
-#import "CRenderer.h"
-#import "CTextSurface.h"
-#import "CFont.h"

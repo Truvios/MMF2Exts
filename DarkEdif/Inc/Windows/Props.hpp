@@ -11,14 +11,6 @@
 #include <tchar.h>
 #include "Windows\WindowsDefines.hpp"
 
-#ifndef PrintFHintInside
-#define PrintFHintInside _In_z_ _Printf_format_string_
-#define PrintFHintAfter(formatParamIndex,dotsParamIndex) /* hm */
-#endif
-namespace DarkEdif::MsgBox {
-	void Error(const TCHAR* titlePrefix, PrintFHintInside const TCHAR* msgFormat, ...) PrintFHintAfter(2, 3);
-}
-
 ///////////////////////////////////////////////////////
 // Property data - used in property definition table.
 ///////////////////////////////////////////////////////
@@ -63,7 +55,7 @@ public:
 	virtual void Delete() = 0;
 	virtual Prop * CreateCopy() = 0;
 	virtual BOOL IsEqual(Prop * P) = 0;
-	virtual DWORD GetClassID() = 0;
+	virtual unsigned int GetClassID() = 0;
 };
 
 // Integer
@@ -86,7 +78,7 @@ public:
 	{
 		return (this->Value == ((Prop_SInt *)P)->Value);
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'INT ';
 	}
@@ -103,6 +95,15 @@ public:
 	// Data
 	int Value;
 };
+
+#ifndef _WIN32
+extern void LOGF(const TCHAR * x, ...);
+#else
+#define PrintFHintInside _In_z_ _Printf_format_string_
+namespace DarkEdif::MsgBox {
+	void Error(const TCHAR * titlePrefix, PrintFHintInside const TCHAR * msgFormat, ...);
+}
+#endif
 
 // Unsigned integer
 class Prop_UInt : public Prop
@@ -124,7 +125,7 @@ public:
 	{
 		return (this->Value == ((Prop_UInt *)P)->Value);
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'DWRD';
 	}
@@ -159,7 +160,7 @@ public:
 	{
 		return (this->Value == ((Prop_Float *)P)->Value);
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'FLOT';
 	}
@@ -193,7 +194,7 @@ public:
 	{
 		return (this->Value == ((Prop_Double *)P)->Value);
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'DBLE';
 	}
@@ -228,7 +229,7 @@ public:
 		return	(this->X == ((Prop_Size *)P)->X) &&
 				(this->Y == ((Prop_Size *)P)->Y);
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'SIZE';
 	}
@@ -264,7 +265,7 @@ public:
 	{
 		return (this->Value == ((Prop_Int64 *)P)->Value);
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'INT2';
 	}
@@ -298,7 +299,7 @@ public:
 	{
 		return (this->Address == ((Prop_Ptr *)P)->Address);
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'LPTR';
 	}
@@ -353,7 +354,7 @@ public:
 		return ((this->Address == ((Prop_Buff *)P)->Address && this->Size == ((Prop_Buff *)P)->Size) ||	// Same address AND size means equiv.
 					!memcmp(this->Address, ((Prop_Buff *)P)->Address, this->Size));		// Otherwise compare buffers
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'DATA';
 	}
@@ -369,6 +370,8 @@ public:
 	void * Address = nullptr;
 };
 
+
+
 // String (ANSI)
 class Prop_AStr : public Prop
 {
@@ -378,6 +381,28 @@ public:
 	Prop_AStr(const char * Str = nullptr) {
 		String = _strdup(Str ? Str : "");
 	}
+#ifndef _WIN32
+	Prop_AStr(const wchar_t * Str)
+	{
+		if (Str == NULL)
+			String = _strdup("");
+		else
+		{
+			std::size_t length = wcslen(Str);
+			String = (char *)calloc(length+1, sizeof(char));
+
+			if (!String)
+				return; // Stops bad-access crashes
+
+			// TODO : change that if we use something else than CP_ACP (ACSII codepage);
+			// Use mvGetAppCodePage?
+
+			WideCharToMultiByte(CP_ACP, 0, Str, length, String, length, NULL, NULL);
+
+			String[length] = 0;	// Force null ending
+		}
+	}
+#endif
 	Prop_AStr(std::size_t size)
 	{
 		if (size > 0)
@@ -407,7 +432,7 @@ public:
 				!strcmp(this->String, ((Prop_AStr *)P)->String);
 	}
 	char * GetString() {return String;}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'STRA';
 	}
@@ -424,22 +449,31 @@ public:
 	char * String = nullptr;
 };
 
-// String (UNICODE, UTF-16)
+// String (UNICODE)
 class Prop_WStr : public Prop
 {
 protected:
 	virtual ~Prop_WStr() {}
 public:
-	Prop_WStr(const wchar_t * Str = NULL) {
+	Prop_WStr(const wchar_t * Str = NULL)
+	{
 		String = _wcsdup(Str ? Str : L"");
 	}
-	Prop_WStr(char * Str) : Prop_WStr((const char *)Str) { }
-	Prop_WStr(const char* utf8String)
+	Prop_WStr(char * Str)
+		: Prop_WStr((const char *)Str)
+	{
+
+	}
+	Prop_WStr(const char * utf8String)
 	{
 		if (utf8String == NULL || utf8String[0] == '\0')
 			String = _wcsdup(L"");
 		else
 		{
+#ifndef _WIN32
+			// Shouldn't need implementing
+			LOGF("Unimplemented Prop_WStr function.\n");
+#else
 			// Convert string to Unicode
 			size_t length = MultiByteToWideChar(CP_UTF8, 0, utf8String, -1, 0, 0);
 			if (length == 0)
@@ -449,6 +483,7 @@ public:
 				if (!String || MultiByteToWideChar(CP_UTF8, 0, utf8String, -1, String, length) == 0)
 					DarkEdif::MsgBox::Error(_T("Property error"), _T("Conversion of JSON default UTF-8 text to UTF-16 failed."));
 			}
+#endif
 		}
 	}
 	Prop_WStr(std::size_t Size)
@@ -476,7 +511,7 @@ public:
 				((Prop_WStr *)P)->String == NULL			||
 				!wcscmp(this->String, ((Prop_WStr *)P)->String); // Otherwise compare buffers
 	}
-	virtual DWORD GetClassID()
+	virtual unsigned int GetClassID()
 	{
 		return 'STRW';
 	}
@@ -487,6 +522,7 @@ public:
 
 		return !wcscpy_s((wchar_t *)((char *)addr + sizeof(Prop_WStr) + sizeof(bool)), wcslen(String) + 1, (*(Prop_WStr *)addr).String);
 	}
+
 
 	// Data
 	unsigned int pad = 0;	// This is a required waste of space or MMF will die trying to read it.
@@ -502,6 +538,8 @@ public:
 #else
 	#define Prop_Str	Prop_AStr
 #endif
+
+#ifdef _WIN32
 
 //////////////////
 // Custom property
@@ -576,6 +614,8 @@ typedef struct _NMPROPWND
 // Internal symbol used by MMF, not important
 #define IDC_CUSTOMITEM	1500
 
+#endif
+
 ////////////////////////////////////////////////
 //
 // Property types
@@ -584,7 +624,7 @@ typedef struct _NMPROPWND
 /**
  *  List of property types.
  */
-/* See Edif::Properties::IDs instead
+/*
 enum {
 	PROPTYPE_STATIC = 1,		//! Simple static text
 	PROPTYPE_FOLDER,			//! Folder
@@ -744,14 +784,13 @@ enum
 	DCS_SLIDER		= 0x4,		// Slider to change the number of directions
 	DCS_EMPTY		= 0x8,		// ??? should affect the appearance of direction spots...
 	DCS_SETALL_BTNS	= 0x10,		// "Select All" and "Reset" buttons
-	DCS_DEGREES		= 0x20,		// CF2.5: Display degrees instead of direction numbers
 };
 
 // Initialization structure for direction property
 typedef struct {
 	BOOL	bMultiSel;	// TRUE for multi-selection
 	int		numDirs;	// Number of directions: 4,8,16,32
-	unsigned int	style;		// Style DCS_NOBORDER, DCS_FLAT, DCS_3D, [DCS_SLIDER,] DCS_EMPTY, DCS_SETALL_BTNS, DCS_DEGREES
+	unsigned int	style;		// Style DCS_NOBORDER, DCS_FLAT, DCS_3D, [DCS_SLIDER,] DCS_EMPTY, DCS_SETALL_BTNS
 } DirCtrlCreateParam;
 
 // Direction Property Value
@@ -764,7 +803,7 @@ typedef struct {
 
 // Initialization structure for file selector property
 typedef struct {
-	const TCHAR *	extFilter;	// Filter string for GetOpenFilename dialog (for example "All Files (*.*)|*.*|")
+	const char *	extFilter;	// Filter string for GetOpenFilename dialog (for example "All Files (*.*)|*.*|")
 	unsigned int	options;	// Options for GetOpenFilename dialog (OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OFN_HIDEREADONLY, etc.)
 } FilenameCreateParam;
 
@@ -788,26 +827,16 @@ enum {
 	PROPID_TAB_VALUES,
 	PROPID_TAB_EVENTS,
 	PROPID_TAB_ABOUT,
-	// MMF2: BluRay
-	PROPID_TAB_MMF2_BLURAY,
-	// CF2.5: UWP exporter
-	PROPID_TAB_CF25_WUA = PROPID_TAB_MMF2_BLURAY,
+	PROPID_TAB_BLURAY,
 	PROPID_TAB_IPHONE,
 	PROPID_TAB_ANDROID,
 	PROPID_TAB_XNA,
 	PROPID_TAB_MAC,
 	// MMF2 only: smiling face emote tab
-	PROPID_TAB_MMF2_CUSTOM1 = 18,
+	PROPID_TAB_CUSTOM1 = 18,
 	// MMF2 only: calendar icon tab
-	PROPID_TAB_MMF2_CUSTOM2,
-	
-	// CF2.5: Flash exporter
-	PROPID_TAB_FLASH,
-	PROPID_TAB_WINDOWS,
-	// CF2.5 Custom tab
-	PROPID_TAB_CF25_CUSTOM1 = 20,
-	PROPID_TAB_CF25_CUSTOM2,
-	PROPTAB_MAX				// 22
+	PROPID_TAB_CUSTOM2,
+	PROPTAB_MAX				// 20
 };
 
 ///////////////
@@ -852,7 +881,6 @@ enum {
 	PROPID_FITEM_BLENDCOEF,
 	PROPID_FITEM_IMAGECOMPRESSION,
 	PROPID_FITEM_GLOBAL_EDITORSYNCHRO,
-	PROPID_FITEM_DISCARDABLE,
 	PROPID_FITEM_LAST=249,
 
 	PROPID_DYNITEM_FIRST=250,
@@ -915,11 +943,6 @@ enum {
 	PROPID_DYNITEM_CREATE,
 	PROPID_DYNITEM_CREATEATSTART,
 	PROPID_DYNITEM_BACKCOLOROPACITY,
-	// CF2.5:
-	PROPID_DYNITEM_COMPATIBILITY,
-	PROPID_DYNITEM_DONTRESETANIMCOUNTER,
-	PROPID_DYNITEM_ALTFLAGS_GROUP,
-	PROPID_DYNITEM_PRELOADTEXTURES,
 
 	PROPID_TEXT_FIRST=380,
 	PROPID_TEXT_FONT,
@@ -950,10 +973,10 @@ enum {
 	PROPID_EXTITEM_LAST,
 
 	PROPID_DYNITEM_ALTVALUE_FIRST=0x50000,
-	PROPID_DYNITEM_ALTVALUE_LAST =0x50103, // MMF2: 0x50019
+	PROPID_DYNITEM_ALTVALUE_LAST =0x50019,
 
-	PROPID_DYNITEM_ALTSTRING_FIRST=0x50400, // MMF2: 0x50800
-	PROPID_DYNITEM_ALTSTRING_LAST =0x50503, // MMF2: 0x50809
+	PROPID_DYNITEM_ALTSTRING_FIRST=0x50800,
+	PROPID_DYNITEM_ALTSTRING_LAST =0x50809,
 
 	PROPID_DYNITEM_BEHAVIOR_FIRST=0x51000,
 	PROPID_DYNITEM_BEHAVIOR_LAST =0x51FFF,
@@ -1157,75 +1180,10 @@ enum {
 	PROPID_APP_BUILDWARNINGS,
 	PROPID_APP_XNAADS,
 	PROPID_APP_XNAPUBCENTERID,
-	// CF2.5:
-	PROPID_APP_ANDROID_REQHW,
-	PROPID_APP_ANDROID_REQHW_GL2,
-	PROPID_APP_ANDROID_REQHW_CAMERA,
-	PROPID_APP_ANDROID_REQHW_GPS,
-	PROPID_APP_ANDROID_REQHW_BT,
-	PROPID_APP_ANDROIDOUYA_OUYAAPP,
-	PROPID_APP_ANDROIDOUYA_ICON,
-	PROPID_APP_ANDROIDBUILDAPI,
-	PROPID_APP_MACBUNDLEID,
-	PROPID_APP_HIDEDEPRECATEDBUILDTYPES,
-	PROPID_APP_CHARENCODINGOPT,
-	PROPID_APP_CHARENCODING_INPUT,
-	PROPID_APP_CHARENCODING_OUTPUT,
-	PROPID_APP_HTML5_BUILDANDRUN_GROUP,
-	PROPID_APP_HTML5_REMOTELAUNCH,
-	PROPID_APP_HTML5LOADALLDATAATSTART,
-	PROPID_APP_HTML5_PRELOADER_QUIT,
-	PROPID_APP_HTML5_LOADSOUNDSONTOUCH,
-	PROPID_APP_HTML5_TOUCHME,
-	PROPID_APP_ENCRYPTION,
-	PROPID_APP_DISABLEOPTIMIZATIONS,
-	PROPID_APP_FLASH_GENERATEHTML,
-	PROPID_APP_HTML5_GLOBALFILE,
-	PROPID_APP_ANDROIDGETNEWESTBUILDAPI,
-	PROPID_APP_IPHONELAUNCHIMAGE_PORTRAIT_IPHONE6,
-	PROPID_APP_IPHONELAUNCHIMAGE_LANDSCAPE_IPHONE6,
-	PROPID_APP_STRETCHTOFIT,
-	PROPID_APP_COMPATIBILITY,
-	PROPID_APP_DESTROYIFNOACTIVATE,
-	PROPID_APP_HTML5WUA_GUID,
-	PROPID_APP_HTML5WUA_VERSION,
-	PROPID_APP_HTML5WUA_MINTARGET,
-	PROPID_APP_HTML5WUA_MAXTESTEDTARGET,
-	PROPID_APP_HTML5WUA_APPDISPLAYNAME,
-	PROPID_APP_HTML5WUA_APPDESCRIPTION,
-	PROPID_APP_HTML5WUA_APPPUBLISHER,
-	PROPID_APP_HTML5WUA_CERTFILE,
-	PROPID_APP_HTML5WUA_VISUALASSETS,
-	PROPID_APP_HTML5WUA_CAPS,
-	PROPID_APP_HTML5WUA_RESOURCES,
-	PROPID_APP_HTML5WUA_SQUARELOGO,
-	PROPID_APP_HTML5WUA_WIDELOGO,
-	PROPID_APP_HTML5WUA_STORELOGO,
-	PROPID_APP_HTML5WUA_SPLASHSCREEN,
-	PROPID_APP_HTML5WUA_SCREENROTATION,
-	PROPID_APP_HTML5WUA_LANDSCAPE,
-	PROPID_APP_HTML5WUA_PORTRAIT,
-	PROPID_APP_HTML5WUA_LANDSCAPE_FLIPPED,
-	PROPID_APP_HTML5WUA_PORTRAIT_FLIPPED,
-	PROPID_APP_HTML5WUA_DISPLAYOPTIONS,
-	PROPID_APP_HTML5WUADISPLAY,
-	PROPID_APP_MACBUNDLEVERSION,
-	PROPID_APP_MACICON,
-	PROPID_APP_DISABLEIME,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSEGROUP,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE_SPEED,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE_ANALOG,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE_BOUNDS,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE_IMAGES,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE_VISIBLE,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE_XBOX,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE_ANALOGSP,
-	PROPID_APP_HTML5WUA_VIRTUALMOUSE_SUPPRINPUT,
 	PROPID_APP_LAST,
 
 	PROPID_APP_ANDROID_PERM_FIRST = 90001,
-	PROPID_APP_ANDROID_PERM_LAST = 90193,
+	PROPID_APP_ANDROID_PERM_LAST = 90105,
 
 	PROPID_APP_GLOBALVALUE_FIRST = 100000,
 	PROPID_APP_GLOBALVALUE_LAST =  199998,
@@ -1278,20 +1236,6 @@ enum {
 	PROPID_FRAME_DISABLEIDLETIMER,
 	PROPID_FRAME_IPHONEIAD_GROUP,
 	PROPID_FRAME_IPHONEIAD,
-	
-	// CF2.5:
-	PROPID_FRAME_HTML5_TRANSPBKD,
-	PROPID_FRAME_WUA_DISPLAYPRELOADER,
-	PROPID_FRAME_WUA_JOYSTICK_GROUP,
-	PROPID_FRAME_WUA_JOYSTICK_TYPE,
-	PROPID_FRAME_WUA_JOYSTICK_FIRE1,
-	PROPID_FRAME_WUA_JOYSTICK_FIRE2,
-	PROPID_FRAME_WUA_JOYSTICK_LEFTHAND,
-	PROPID_FRAME_WUA_TRANSPBKD,
-	PROPID_FRAME_DONTBUILD,
-	PROPID_FRAME_HTML5WUA_VIRTUALMOUSE,
-	PROPID_FRAME_HTML5WUA_VIRTUALMOUSE_VISIBLE,
-
 	PROPID_FRAME_LAST,
 };
 

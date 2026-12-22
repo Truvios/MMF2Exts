@@ -57,7 +57,6 @@ public:
 	std::vector<std::tstring> errorList;
 	Edif::recursive_mutex errorListLock;
 	std::vector<std::tstring> frameNames;
-	std::size_t cpuProcessorCount, cpuCoreCount = 0;
 
 	void GetFrameNames();
 
@@ -161,7 +160,6 @@ public:
 	const bool AlwaysTrue() const;
 	bool IsEqual(int a, int b);
 	const bool IsThisFrameASubApp();
-	bool IsAppRunningInFusion() const;
 	const bool DoesAccHaveEffectivePerm(const TCHAR * accOrSID, const TCHAR * perm);
 	const bool OnNamedLoop(const TCHAR * loopName);
 	bool InvalidateExplicitSelection();

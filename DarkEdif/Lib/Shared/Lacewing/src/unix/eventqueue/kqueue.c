@@ -1,7 +1,7 @@
 /* vim: set noet ts=4 sw=4 sts=4 ft=c:
  *
  * Copyright (C) 2013 James McLaughlin.
- * Copyright (C) 2012-2026 Darkwire Software.
+ * Copyright (C) 2012-2025 Darkwire Software.
  * All rights reserved.
  *
  * liblacewing and Lacewing Relay/Blue source code are available under MIT license.
@@ -23,13 +23,12 @@ void lwp_eventqueue_delete (lwp_eventqueue queue)
 
 void lwp_eventqueue_add (lwp_eventqueue queue,
 						 int fd,
-						 const char * desc,
 						 lw_bool read,
 						 lw_bool write,
 						 lw_bool edge_triggered,
 						 void * tag)
 {
-	lwp_eventqueue_update (queue, fd, desc,
+	lwp_eventqueue_update (queue, fd,
 						  lw_false, read,
 						  lw_false, write,
 						  lw_false, edge_triggered,
@@ -37,7 +36,7 @@ void lwp_eventqueue_add (lwp_eventqueue queue,
 }
 
 void lwp_eventqueue_update (lwp_eventqueue queue,
-							int fd, const char* updateReason,
+							int fd,
 							lw_bool was_reading, lw_bool read,
 							lw_bool was_writing, lw_bool write,
 							lw_bool was_edge_triggered, lw_bool edge_triggered,

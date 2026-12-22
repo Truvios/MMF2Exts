@@ -1,7 +1,7 @@
 /* vim: set noet ts=4 sw=4 sts=4 ft=cpp:
  *
  * Copyright (C) 2012, 2013 James McLaughlin et al.
- * Copyright (C) 2012-2026 Darkwire Software.
+ * Copyright (C) 2012-2025 Darkwire Software.
  * All rights reserved.
  *
  * liblacewing and Lacewing Relay/Blue source code are available under MIT license.
@@ -15,10 +15,9 @@ webserver lacewing::webserver_new (lacewing::pump pump)
 	return (webserver) lw_ws_new ((lw_pump) pump);
 }
 
-void lacewing::webserver_delete (lacewing::webserver &webserver)
+void lacewing::webserver_delete (lacewing::webserver webserver)
 {
 	lw_ws_delete ((lw_ws) webserver);
-	webserver = nullptr;
 }
 
 void _webserver::host (long port)

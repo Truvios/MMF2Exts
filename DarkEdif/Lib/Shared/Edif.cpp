@@ -1,4 +1,3 @@
-#define DARKEDIF_INTERNAL_INCLUDE
 #include "Common.hpp"
 #include "Extension.hpp"
 #include "DarkEdif.hpp"
@@ -26,21 +25,22 @@ bool Edif::IsEdittime;
 bool Edif::ExternalJSON;
 
 #ifdef __ANDROID__
-// Declared master header, not for ext dev use
+// Do not use everywhere! JNIEnv * are thread-specific. Use Edif::Runtime JNI functions to get a thread-local one.
+JNIEnv * mainThreadJNIEnv;
 JavaVM * global_vm;
-// Inits DarkEdif::Android internals
-namespace DarkEdif::Android { void Init_Internals(); }
 #endif
-
-#if EditorBuild
-// Checks Fusion runtime is compatible with your extension. Editor-only.
-bool Edif::IS_COMPATIBLE(mv * v)
+namespace Edif {
+// Checks Fusion runtime is compatible with your extension.
+// In Runtime, this expression should not be called and always returns false.
+bool IS_COMPATIBLE(mv * v)
 {
+#if RuntimeBuild
 	// mV is not valid at runtime; so someone's trying to use a Runtime MFX as Editor,
 	// which won't work anyway because Runtime MFX lacks A/C/E menus and such.
-
+	return false;
+#else
 	// No GetVersion function provided, abort
-	if (!v->mvGetVersion)
+	if (!v->GetVersion)
 		return false;
 
 	static int isCompatibleResult = -1;
@@ -53,7 +53,7 @@ bool Edif::IS_COMPATIBLE(mv * v)
 		return isCompatibleResult != 0;
 
 	// Build too low, abort
-	const unsigned int fusionVer = v->mvGetVersion();
+	const unsigned int fusionVer = v->GetVersion();
 	if ((fusionVer & MMFBUILD_MASK) < Extension::MinimumBuild)
 		return false;
 
@@ -69,8 +69,9 @@ bool Edif::IS_COMPATIBLE(mv * v)
 	#else // TGFEXT
 		return true;
 	#endif
+#endif
 }
-#endif // EditorBuild
+}
 
 std::string Edif::CurrentFolder()
 {
@@ -243,18 +244,14 @@ void Edif::Init(mv * mV, EDITDATA * edPtr)
 	Edif::SDK->mV = mV;
 
 	// HMainWin may be edited since we last used it
-	DarkEdif::Internal_WindowHandle = mV->mvHMainWin;
+	DarkEdif::Internal_WindowHandle = mV->HMainWin;
 
 	// Redraw the object in frame editor
 	#if EditorBuild
 		if (DarkEdif::RunMode == DarkEdif::MFXRunMode::Editor)
 			mvInvalidateObject(mV, edPtr);
 	#endif
-
-	// Note: mv does not have all its loaded items yet. Noteably, mvIdAppli may be set, but be unusable.
-	// See DarkEdif::LateInit() instead if you want to make sure Fusion app data and a frame is loaded.
-	// LateInit happens just prior to first instance of this ext created at runtime.
-#endif // _WIN32
+#endif
 }
 
 void Edif::Free(mv * mV)
@@ -295,13 +292,10 @@ int Edif::Init(mv * mV, bool fusionStartupScreen)
 	// We want DarkEdif::MsgBox::XX as soon as possible.
 	// Main thread ID is used to prevent crashes from message boxes not being task-modal.
 	// Since we're initializing this, might as well set all the DarkEdif mV variables.
-	// This is set earlier in Android in JNI_OnLoad
-#ifndef __ANDROID__
 	DarkEdif::MainThreadID = std::this_thread::get_id();
-#endif
 
 #ifdef _WIN32
-	if (mV->mvGetVersion == NULL)
+	if (mV->GetVersion == NULL)
 	{
 		// The ZipToJson tool is used to package a Fusion zip containing MFX, help file, examples etc.,
 		// and upload it to Clickteam Extension Manager.
@@ -320,104 +314,33 @@ int Edif::Init(mv * mV, bool fusionStartupScreen)
 #endif
 		{
 			DarkEdif::MsgBox::Error(_T("Unexpected mV"), _T("The extension is incorrectly initialized. Pass a valid mV struct."));
-			std::abort(); // ZipToJSON ignores return
-			return -1;
+			std::abort(); // ZipToJSON ignores return 0
+			return 0;
 		}
 	}
 	else // mv functions are available
 	{
-		DarkEdif::Internal_WindowHandle = mV->mvHMainWin;
-		DarkEdif::IsFusion25 = ((mV->mvGetVersion() & MMFVERSION_MASK) == CFVERSION_25);
+		DarkEdif::IsFusion25 = ((mV->GetVersion() & MMFVERSION_MASK) == CFVERSION_25);
+		DarkEdif::Internal_WindowHandle = mV->HMainWin;
 
 		// 2.0 uses floats for angles if it's a Direct3D display, Software or DirectDraw uses int
 		// Fusion 2.5 always uses floats, even in Software, and doesn't use DirectDraw at all
 		DarkEdif::IsHWAFloatAngles = DarkEdif::IsFusion25 || mvIsHWAVersion(mV) != FALSE;
 
 		// Detect wine by presence of wine_get_version() inside their wrapper ntdll
-		// Note GetModuleHandle does not increment ntdll ref count. LoadLibrary would,
-		// but we don't need to call that for a OS dll we import.
 		HMODULE ntDll = GetModuleHandle(_T("ntdll.dll"));
 		if (ntDll == NULL)
 			return DarkEdif::MsgBox::Error(_T("DarkEdif Wine detection error"), _T("Couldn't search for Wine, couldn't load ntdll: error %u."), GetLastError()), -1;
 
 		const char* (__cdecl * pwine_get_version)(void) =
 			(decltype(pwine_get_version))GetProcAddress(ntDll, "wine_get_version");
-		DarkEdif::Windows::IsRunningUnderWine = pwine_get_version != NULL;
-
-		// Detect true CPU arch
-		HMODULE kernDll = GetModuleHandle(_T("kernel32.dll"));
-		if (kernDll == NULL)
-			return DarkEdif::MsgBox::Error(_T("DarkEdif CPU detection error"), _T("Couldn't detect CPU arch, couldn't load kernel32: error %u."), GetLastError()), -1;
-
-		// This section will need updating when Windows Fusion runtime has x64 and possibly ARM64 support,
-		// to create errors when running the ext under 32-bit when runtime is 64-bit,
-		// or warnings when runtime + ext is 32-bit when OS is 64-bit, etc.
-
-		// Assume native CPU arch
-#ifdef _WIN32
-		CPUArch = CPUArchType::x86;
-#elif defined(_M_ARM64)
-		CPUArch = CPUArchType::arm64;
-#elif defined(_M_AMD64)
-		CPUArch = CPUArchType::x86_64;
-#else // MIPS, the deprecated Windows ARM32? can't imagine Fusion runtime will be updated for those, anyway
-#error Unrecognised native arch
-#endif
-
-		// There are two funcs to call, which MS recommends to read by GetProcAddress for compatiiblity
-		// Absence of both doesn't mean we aren't emulating, but I expect that will only apply
-		// for a small Windows OS version window.
-		const HANDLE curProc = GetCurrentProcess();
-		BOOL (WINAPI * pIsWow64Process2)(HANDLE hProcess, _Out_ USHORT * pProcessMachine, _Out_opt_ USHORT * pNativeMachine)
-			= (decltype(pIsWow64Process2))GetProcAddress(kernDll, "IsWow64Process2");
-		BOOL (WINAPI * pIsWow64Process)(HANDLE hProcess, _Out_ PBOOL Wow64Process)
-			= (decltype(pIsWow64Process))GetProcAddress(kernDll, "IsWow64Process");
-
-		// If this Win10+ func is defined, use it to check if emulation is active
-		// This is the way to distinguish Windows ARM64.
-		if (pIsWow64Process2)
-		{
-			USHORT procMachine, nativeMachine;
-			if (!pIsWow64Process2(curProc, &procMachine, &nativeMachine))
-				return DarkEdif::MsgBox::Error(_T("DarkEdif CPU detection error"), _T("Couldn't detect CPU arch: IsWow64Process2() error %u."), GetLastError()), -1;
-
-			// If unknown process machine, it matches native machine, so we're not under emulation.
-			if (procMachine == IMAGE_FILE_MACHINE_UNKNOWN)
-				procMachine = nativeMachine;
-			// else: warn runtime/ext is not 64-bit to match 64-bit runtime
-
-			// Machine is x86
-			if (nativeMachine == IMAGE_FILE_MACHINE_I386)
-				CPUArch = CPUArchType::x86;
-			// ARM64 has one value
-			else if (nativeMachine == 0xAA64 /* IMAGE_FILE_MACHINE_ARM64 */)
-				CPUArch = CPUArchType::arm64;
-			// Conflate AMD64 and IA-64 (Itanium) - they're both 64-bit.
-			// Itanium is an older 64-bit used on server OSes machines.
-			else if (nativeMachine == IMAGE_FILE_MACHINE_AMD64 || procMachine == IMAGE_FILE_MACHINE_IA64)
-				CPUArch = CPUArchType::x86_64;
-			else // Supposedly, there may be values like MIPS Windows, but eh.
-				return DarkEdif::MsgBox::Error(_T("DarkEdif CPU detection error"), _T("Couldn't detect CPU arch: IsWow64Process2() returned proc machine %#04X, native %#04X."), procMachine, nativeMachine), -1;
-		}
-		// If not defined, do we have older WinXP+ func?
-		else if (pIsWow64Process != NULL)
-		{
-			BOOL isWow64Emulation;
-			// Older func exists but can't run it
-			if (!pIsWow64Process(curProc, &isWow64Emulation))
-				return DarkEdif::MsgBox::Error(_T("DarkEdif CPU detection error"), _T("Couldn't detect CPU arch: IsWow64Process() error %u."), GetLastError()), -1;
-
-			// Is a x86 app running under x64
-			if (isWow64Emulation)
-				CPUArch = CPUArchType::x86_64;
-		}
-		// else assume too old and it is native
+		DarkEdif::IsRunningUnderWine = pwine_get_version != NULL;
 
 #if EditorBuild
 		// Calculate run mode
 		if (fusionStartupScreen)
 			DarkEdif::RunMode = DarkEdif::MFXRunMode::SplashScreen;
-		else if (mV->mvHMainWin != 0)
+		else if (mV->HMainWin != 0)
 			DarkEdif::RunMode = DarkEdif::MFXRunMode::Editor;
 		else
 		{
@@ -466,7 +389,7 @@ int Edif::Init(mv * mV, bool fusionStartupScreen)
 				TCHAR value[6];
 				DWORD value_length = std::size(value), err;
 				const std::tstring settingsRegPath =
-					((mV->mvGetVersion() & MMFVERFLAG_MASK) == MMFVERFLAG_PRO) ?
+					((mV->GetVersion() & MMFVERFLAG_MASK) == MMFVERFLAG_PRO) ?
 					_T("Software\\Clickteam\\Fusion Developer 2.5\\General"s) :
 					_T("Software\\Clickteam\\Fusion 2.5\\General"s);
 				if ((err = RegOpenKey(HKEY_CURRENT_USER, settingsRegPath.c_str(), &key)) ||
@@ -514,28 +437,16 @@ int Edif::Init(mv * mV, bool fusionStartupScreen)
 				break;
 			}
 		}
-
-		// Detect CF2.5+ DLC, editor only, by looking for CF2.5+ only DLL cfex.dll.
-		// Runtime detection is in the other Edif::Init(),
-		// as it relies on reading image bank and mvAppli isn't available on app start.
-		if (DarkEdif::IsFusion25 && DarkEdif::RunMode != DarkEdif::MFXRunMode::BuiltEXE)
-		{
-			std::tstring dllPath(DarkEdif::GetMFXRelativeFolder(DarkEdif::GetFusionFolderType::FusionRoot));
-			dllPath += _T("cfex.dll"sv);
-			DarkEdif::IsFusion25Plus = DarkEdif::FileExists(dllPath);
-		}
-
 #else // Not editor build, missing things that will let Fusion use it in editor.
 		DarkEdif::RunMode = DarkEdif::MFXRunMode::BuiltEXE;
 #endif
 
 		// Non-Unicode ext used in Unicode-compatible runtime
-		// This is dangerous if reading Fusion internals, as strings are incorrect type
 #if !defined(_UNICODE) && !defined(ALLOW_ANSI_EXT_IN_UNICODE_RUNTIME)
 		if (mvIsUnicodeVersion(mV))
 		{
-			return DarkEdif::MsgBox::Error(_T("Not using Unicode"), _T("You are using a non-Unicode extension when the Fusion runtime and ")
-				PROJECT_TARGET_NAME " extension is capable of Unicode.\nEnsure you have extracted all the " PROJECT_TARGET_NAME " extension files."), -1;
+			DarkEdif::MsgBox::Error(_T("Not using Unicode"), _T("You are using a non-Unicode extension when the Fusion runtime and ")
+				PROJECT_TARGET_NAME " extension is capable of Unicode.\nEnsure you have extracted all the " PROJECT_TARGET_NAME " extension files.");
 		}
 #endif
 
@@ -554,41 +465,8 @@ int Edif::Init(mv * mV, bool fusionStartupScreen)
 			_set_invalid_parameter_handler(DarkEdif_Invalid_Parameter);
 		}
 #endif // not Debug
-
-		// GetVersion() is affected by app manifest; RtlGetVersion is not.
-		// They're both affected by "run with compatibility" settings, but no need to bypass that.
-		HMODULE hMod = GetModuleHandle(_T("ntdll.dll"));
-		if (!hMod)
-			return DarkEdif::MsgBox::Error(_T("DarkEdif OS detection error"), _T("Couldn't detect OS version: don't have ntdll.")), -1;
-
-		// Don't know how you'd tell version below Win 2000
-#if defined(WINVER) && WINVER < _WIN32_WINNT_NT4
-#error RtlGetVersion not available
-#endif
-		// RtlGetVersion always returns wide
-		OSVERSIONINFOW info = { sizeof(info) };
-		LONG (WINAPI * RtlGetVersionPtr)(OSVERSIONINFOW *) = (decltype(RtlGetVersionPtr))GetProcAddress(hMod, "RtlGetVersion");
-		if (!RtlGetVersionPtr)
-			return DarkEdif::MsgBox::Error(_T("DarkEdif OS detection error"), _T("Couldn't detect OS version: Couldn't load version function.")), -1;
-
-		if (RtlGetVersionPtr(&info) != 0)
-			return DarkEdif::MsgBox::Error(_T("DarkEdif OS detection error"), _T("Couldn't detect OS version: Version function returned failure (%u)."), GetLastError()), -1;
-
-		DarkEdif::Windows::OSVersion = (DarkEdif::Windows::WinOSVersion)((info.dwMajorVersion << 24) | (info.dwMinorVersion << 16) | (info.dwBuildNumber & 0xFFFF));
-
-		// ReactOS appends extra text after the null terminator, like "Service Pack 6", NULL, "ReactOS 0.2.5-RC1 (Build 20041227)"
-		// Due to zero-init of info var, it's safe to read past the null if not React, should just be blank string
-		if (DarkEdif::Windows::OSVersion >= DarkEdif::Windows::WinOSVersion::WinXP &&
-			!_wcsnicmp(info.szCSDVersion + wcslen(info.szCSDVersion), L"ReactOS", sizeof("ReactOS")))
-		{
-			DarkEdif::Windows::IsRunningInReactOS = true;
-		}
 	}
-#elif defined (__ANDROID__)
-	// Init several useful runtime classes
-	if (!DarkEdif::Android::AppContext)
-		DarkEdif::Android::Init_Internals();
-#endif // Android
+#endif // Windows
 
 	// Get JSON file
 	char * JSON;
@@ -655,7 +533,7 @@ Edif::SDKClass::SDKClass(mv * mV, json_value &_json) : json (_json)
 		if (GetSurfacePrototype(&proto, 32, (int)SurfaceType::Memory_DeviceContext, (int)SurfaceDriver::Bitmap) == FALSE)
 			DarkEdif::MsgBox::Error(_T("DarkEdif error"), _T("Getting surface prototype failed."));
 
-		if (mV->mvImgFilterMgr)
+		if (mV->ImgFilterMgr)
 		{
 			Icon = new cSurface();
 			char * IconData;
@@ -668,7 +546,7 @@ Edif::SDKClass::SDKClass(mv * mV, json_value &_json) : json (_json)
 				File->Create((LPBYTE)IconData, IconSize);
 
 				const std::unique_ptr<cSurface> tempIcon = std::make_unique<cSurface>();
-				const bool loadedOK = ImportImageFromInputFile(mV->mvImgFilterMgr, File, tempIcon.get(), NULL, 0);
+				const bool loadedOK = ImportImageFromInputFile(mV->ImgFilterMgr, File, tempIcon.get(), NULL, 0);
 				if (!loadedOK)
 				{
 					// Read PNG bit depth: Skip 8 byte PNG header, IHDR 4 byte chunk length/type, img width/height,
@@ -862,6 +740,11 @@ struct ForbiddenInternals {
 	}
 };
 
+// WinGDI intercepts our reasonable function name to GetObjectA/W, prevent that
+#ifdef GetObject
+	#undef GetObject
+#endif
+
 #endif
 
 
@@ -905,18 +788,18 @@ long ActionOrCondition(void * Function, int ID, Extension * ext, const ACEInfo *
 			case Params::Expression:
 				if ((info->FloatFlags & (1 << i)) != 0)
 				{
-					float f = params.GetFloatParam(i);
+					float f = params.GetFloat(i);
 					Parameters[i] = *(int*)(&f);
 				}
 				else
-					Parameters[i] = params.GetIntegerParam(i, info->Parameter[i].p);
+					Parameters[i] = params.GetInteger(i, info->Parameter[i].p);
 				break;
 
 			case Params::String_Comparison:
 			case Params::String_Expression:
 			case Params::Filename:
 			case Params::Filename_2:
-				Parameters[i] = (long)params.GetStringParam(i);
+				Parameters[i] = (long)params.GetString(i);
 				// Catch null string parameters and return default 0
 				if (!Parameters[i])
 				{
@@ -939,16 +822,16 @@ long ActionOrCondition(void * Function, int ID, Extension * ext, const ACEInfo *
 				[[fallthrough]];
 			case Params::New_Direction:
 			case Params::Time:
-				Parameters[i] = params.GetIntegerParam(i, info->Parameter[i].p);
+				Parameters[i] = params.GetInteger(i, info->Parameter[i].p);
 				break;
 			// Returns a RunObject * for actions, and a OINUM for conditions
 			case Params::Object:
-				Parameters[i] = params.GetObjectParam(i);
+				Parameters[i] = params.GetObject(i);
 				break;
 
 			default:
-				// GetStringParam uses a param-generic Get Param call, as opposed to GetIntParam which is int only.
-				Parameters[i] = (long)params.GetStringParam(i);
+				// GetString uses GetParam, as opposed to GetIntParam.
+				Parameters[i] = (long)params.GetString(i);
 				break;
 		}
 	}
@@ -1022,33 +905,12 @@ endFunc:
 }
 
 #ifdef _WIN32
-
-struct ConditionOrActionManager_Windows final : ACEParamReader
+struct ConditionOrActionManager_Windows : ACEParamReader
 {
 	RunObject * const rdPtr;
-	Extension * const ext;
+	Extension* const ext;
 	bool isTwoOrLess;
-	const bool isCondition;
-
-	// Converts an int expression representing a Fusion direction number 0-31 into its position on a mask.
-	// Used as New Direction users can press 1+1 button and put in a number calculation instead.
-	static std::uint32_t NewDirectionIntToMask(const long direction)
-	{
-		// A direction of -1 indicates no direction set; return empty mask.
-		if (direction == -1)
-			return 0U;
-		if (direction < 0 || direction > 31)
-		{
-			LOGE(_T("Invalid New Direction value %d passed by user, going with none.\n"), direction);
-			return 0U;
-		}
-		return 1U << direction;
-	}
-	static void AdvanceEventParam(EventParam*& evp)
-	{
-		evp = (EventParam*)(((char*)evp) + evp->size);
-	}
-
+	bool isCondition;
 	ConditionOrActionManager_Windows(bool isCondition, RunObject * rdPtr, long param1, long param2)
 		: rdPtr(rdPtr), ext(rdPtr->GetExtension()), isCondition(isCondition)
 	{
@@ -1058,82 +920,74 @@ struct ConditionOrActionManager_Windows final : ACEParamReader
 
 		// param1/param2 are runtime pre-evaluated parameters on Windows, if there is 2 or less params.
 		// This is an old tactic from pre-MMF2 where only two parameters were possible.
-		// But we can't use them as-is, if the params are float, as the pre-evaluations are cast to integers.
+		// But we can't use them as-is, if the params are float.
+		// Fusion provides the pre-calculations for numbers as integer parameters, even if the math
+		// was float, and thus it calculates them incorrectly.
 		isTwoOrLess = info->NumOfParams <= 2;
 
 		// If we auto-read the 2 params pased, we want to increment hoCurrentParam to fix the runtime bug
 		// Using CNC_GetXX to read parameters if <= 2 params is not recommended,
 		// may mess up if the pre-evaluated params generated events.
-		//
-		// Note Fusion does not re-evaluate the expressions to get floats; their CValue returns are cached
-		// and just re-interpreted.
 		for (int i = 0; isTwoOrLess && i < info->NumOfParams; ++i)
 		{
-			long& value = i == 0 ? param1 : param2;
 			if ((info->FloatFlags & (1 << i)) != 0)
-				value = CNC_GetFloatValue(rdPtr, i);
-			else if (info->Parameter[i].p == Params::New_Direction)
-			{
-				// Fusion pre-evaluates a picker mask to one direction; swap back to full mask.
-				// Whereas, if expression is used, the expression must be converted to a mask
-				value = rdPtr->rHo.hoCurrentParam->Code == (int)Params::New_Direction ?
-					rdPtr->rHo.hoCurrentParam->evp.L[0] : (long)NewDirectionIntToMask(value);
-			}
+				(i == 0 ? param1 : param2) = CNC_GetFloatValue(rdPtr, i);
 
-			AdvanceEventParam(rdPtr->rHo.hoCurrentParam);
+			rdPtr->rHo.hoCurrentParam = (EventParam*)(((char*)rdPtr->rHo.hoCurrentParam) + rdPtr->rHo.hoCurrentParam->size);
 		}
 
 		ext->Runtime.param1 = param1;
 		ext->Runtime.param2 = param2;
 	}
 
-	ConditionOrActionManager_Windows() = delete;
-	ConditionOrActionManager_Windows(const ConditionOrActionManager_Windows &) = delete;
-	ConditionOrActionManager_Windows(const ConditionOrActionManager_Windows &&) = delete;
-
 	// Inherited via ACEParamReader
-	virtual float GetFloatParam(int index) final
+	virtual float GetFloat(int index)
 	{
 		if (isTwoOrLess)
 			return *(const float*)(index == 0 ? &ext->Runtime.param1 : &ext->Runtime.param2);
 		// CNC_GetFloatValue works more consistently when events are generated inside params,
 		// than CNC_GetFloatParameter does
-		const int i = (int)CNC_GetFloatParameter(rdPtr);
+		int i = (int)CNC_GetFloatParameter(rdPtr);
 		return *(float*)&i;
 	}
 
-	virtual const TCHAR * GetStringParam(int index) final
+	virtual const TCHAR * GetString(int index)
 	{
 		if (isTwoOrLess)
 			return (const TCHAR *)(index == 0 ? ext->Runtime.param1 : ext->Runtime.param2);
 		return (const TCHAR *)CNC_GetStringParameter(rdPtr);
 	}
 
-	virtual std::int32_t GetIntegerParam(int index, Params type) final
+	virtual std::int32_t GetInteger(int index, Params type)
 	{
+		// TODO: Does pre-evaluated parameters work with NewDirection, or does it loop directions?
 		if (isTwoOrLess)
 			return (index == 0 ? ext->Runtime.param1 : ext->Runtime.param2);
 
-		// Reading PARAM_NEWDIRECTION through GetIntParameter() picks one direction from the mask.
+		// PARAM_NEWDIRECTION will return directions as 0-31, instead of bitmask, if you use GetIntParameter(),
+		// and then repeat the condition for each direction.
 		// When the user says 1+1 expression on New Direction, it's stored as a code 22, Expression.
 		// This value -> bitmask workaround is handled by the DarkEdif wrappers in Android/iOS.
 		if (type == Params::New_Direction)
 		{
 			// TODO: Should hoCurrentParam be incremented to next param?
 			if (rdPtr->rHo.hoCurrentParam->Code == (int)Params::New_Direction)
-			{
-				const int res = (int)rdPtr->rHo.hoCurrentParam->evp.L[0];
-				AdvanceEventParam(rdPtr->rHo.hoCurrentParam);
-				return res;
-			}
-
+				return rdPtr->rHo.hoCurrentParam->evp.L[0];
 			// Convert 0-31 to New Direction bitmask; also, -1 becomes empty bitmask (0)
-			return (std::int32_t)NewDirectionIntToMask(CNC_GetIntParameter(rdPtr));
+			int ret = (std::int32_t)CNC_GetIntParameter(rdPtr);
+			if (ret == -1)
+				return 0;
+			if (ret < 0 || ret > 31)
+			{
+				LOGE(_T("Invalid New Direction value %d passed by user, going with none.\n"), ret);
+				return 0;
+			}
+			return 1 << ret;
 		}
 		return (std::int32_t)CNC_GetIntParameter(rdPtr);
 	}
 
-	virtual long GetObjectParam(int index)
+	virtual long GetObject(int index)
 	{
 		long ret;
 		if (isTwoOrLess)
@@ -1168,10 +1022,23 @@ struct ConditionOrActionManager_Windows final : ACEParamReader
 // how many a/c/e are running in this ext at the mo
 int aceIndex = 0;
 
-struct ConditionOrActionManager_Android final : ACEParamReader
+/*typedef jobject CRun;
+
+jclass GetExtClass(void* javaExtPtr) {
+	assert(threadEnv && mainThreadJNIEnv == threadEnv);
+	static global<jclass> clazz(mainThreadJNIEnv->GetObjectClass((jobject)javaExtPtr), "static global<> ext class, GetExtClass(), from javaExtPtr");
+	return clazz;
+};
+jobject GetRH(void* javaExtPtr) {
+	assert(threadEnv && mainThreadJNIEnv == threadEnv);
+	static jfieldID getRH(mainThreadJNIEnv->GetFieldID(GetExtClass(javaExtPtr), "rh", "LRunLoop/CRun;"));
+	return mainThreadJNIEnv->GetObjectField((jobject)javaExtPtr, getRH);
+};*/
+
+struct ConditionOrActionManager_Android : ACEParamReader
 {
 	jobject javaActOrCndObj, javaExtPtr, javaExtRHPtr;
-	const bool isCondition;
+	bool isCondition;
 	int ourAceIndex;
 
 	static global<jclass> extClass, cndClass, actClass;
@@ -1196,68 +1063,65 @@ struct ConditionOrActionManager_Android final : ACEParamReader
 
 		if (extClass.invalid())
 		{
-			extClass = global<jclass>(threadEnv->GetObjectClass(javaExtPtr), "static global<> ext class, GetExtClass(), from javaExtPtr");
+			extClass = global<jclass>(mainThreadJNIEnv->GetObjectClass(javaExtPtr), "static global<> ext class, GetExtClass(), from javaExtPtr");
 
 			// Shared by both A/C, has special cases for Direction, Time and Object
-			getActOrCondParamInt = threadEnv->GetMethodID(extClass, "darkedif_jni_getActionOrConditionIntParam", "(LEvents/CEvent;II)I");
+			getActOrCondParamInt = mainThreadJNIEnv->GetMethodID(extClass, "darkedif_jni_getActionOrConditionIntParam", "(LEvents/CEvent;II)I");
 
 			// init one from passed param, the counterpart from a search
-			(isCondition ? cndClass : actClass) = global<jclass>(threadEnv->GetObjectClass(javaActOrCndObj), "Act or Cnd class in ConditionOrActionManager ctor [1]");
-			(isCondition ? actClass : cndClass) = global<jclass>(threadEnv->FindClass(isCondition ? "Actions/CActExtension" : "Conditions/CCndExtension"), "Act or Cnd class in ConditionOrActionManager ctor [2]");
+			(isCondition ? cndClass : actClass) = global<jclass>(mainThreadJNIEnv->GetObjectClass(javaActOrCndObj), "Act or Cnd class in ConditionOrActionManager ctor [1]");
+			(isCondition ? actClass : cndClass) = global<jclass>(mainThreadJNIEnv->FindClass(isCondition ? "Actions/CActExtension" : "Conditions/CCndExtension"), "Act or Cnd class in ConditionOrActionManager ctor [2]");
 
 			// getParamFilename2 handles both filename params and plain string expressions, so we use that
-			getActParamString = threadEnv->GetMethodID(actClass, "getParamFilename2", "(LRunLoop/CRun;I)Ljava/lang/String;");
-			getActParamFloat = threadEnv->GetMethodID(actClass, "getParamExpFloat", "(LRunLoop/CRun;I)F");
-			getActParamObject = threadEnv->GetMethodID(actClass, "getParamObject", "(LRunLoop/CRun;I)LObjects/CObject;");
+			getActParamString = mainThreadJNIEnv->GetMethodID(actClass, "getParamFilename2", "(LRunLoop/CRun;I)Ljava/lang/String;");
+			getActParamFloat = mainThreadJNIEnv->GetMethodID(actClass, "getParamExpFloat", "(LRunLoop/CRun;I)F");
+			getActParamObject = mainThreadJNIEnv->GetMethodID(actClass, "getParamObject", "(LRunLoop/CRun;I)LObjects/CObject;");
 
-			getCndParamString = threadEnv->GetMethodID(cndClass, "getParamFilename2", "(LRunLoop/CRun;I)Ljava/lang/String;");
-			getCndParamFloat = threadEnv->GetMethodID(cndClass, "getParamExpFloat", "(LRunLoop/CRun;I)F");
-			getCndParamObject = threadEnv->GetMethodID(cndClass, "getParamObject", "(LRunLoop/CRun;I)LParams/PARAM_OBJECT;");
+			getCndParamString = mainThreadJNIEnv->GetMethodID(cndClass, "getParamFilename2", "(LRunLoop/CRun;I)Ljava/lang/String;");
+			getCndParamFloat = mainThreadJNIEnv->GetMethodID(cndClass, "getParamExpFloat", "(LRunLoop/CRun;I)F");
+			getCndParamObject = mainThreadJNIEnv->GetMethodID(cndClass, "getParamObject", "(LRunLoop/CRun;I)LParams/PARAM_OBJECT;");
 
-			getRH = threadEnv->GetFieldID(extClass, "rh", "LRunLoop/CRun;");
+			getRH = mainThreadJNIEnv->GetFieldID(extClass, "rh", "LRunLoop/CRun;");
 		}
 	}
-	ConditionOrActionManager_Android() = delete;
-	ConditionOrActionManager_Android(const ConditionOrActionManager_Android&) = delete;
-	ConditionOrActionManager_Android(const ConditionOrActionManager_Android&&) = delete;
 
 	// Inherited via ACEParamReader
-	virtual float GetFloatParam(int index) final
+	virtual float GetFloat(int index)
 	{
 		LOGV("Getting float param, cond=%d, index %d.\n", isCondition ? 1 : 0, index);
-		const float f = threadEnv->CallFloatMethod(javaActOrCndObj, isCondition ? getCndParamFloat : getActParamFloat, javaExtRHPtr, index);
+		const float f = mainThreadJNIEnv->CallFloatMethod(javaActOrCndObj, isCondition ? getCndParamFloat : getActParamFloat, javaExtRHPtr, index);
 		JNIExceptionCheck();
 		LOGV("Got float param, cond=%d, index %d OK: %f.\n", isCondition ? 1 : 0, index, f);
 		return f;
 	}
 
-	virtual const TCHAR * GetStringParam(int index) final
+	virtual const TCHAR * GetString(int index)
 	{
 		LOGV("Getting string param, cond=%d, index %d.\n", isCondition ? 1 : 0, index);
 		strings[stringIndex].init(
-			(jstring)threadEnv->CallObjectMethod(javaActOrCndObj,
+			(jstring)mainThreadJNIEnv->CallObjectMethod(javaActOrCndObj,
 				isCondition ? getCndParamString : getActParamString, javaExtRHPtr, index));
 		JNIExceptionCheck();
 		LOGV("Got string param, cond=%d, index %d OK: \"%s\".\n", isCondition ? 1 : 0, index, strings[stringIndex].str().data());
 		return strings[stringIndex++].str().data();
 	}
 
-	virtual std::int32_t GetIntegerParam(int index, Params type) final
+	virtual std::int32_t GetInteger(int index, Params type)
 	{
 		LOGV("Getting integer param, cond=%d, index %d, type %d.\n", isCondition ? 1 : 0, index, (int)type);
-		const std::int32_t in = threadEnv->CallIntMethod(javaExtPtr, getActOrCondParamInt, javaActOrCndObj, index, type);
+		const std::int32_t in = mainThreadJNIEnv->CallIntMethod(javaExtPtr, getActOrCondParamInt, javaActOrCndObj, index, type);
 		JNIExceptionCheck();
 		LOGV("Got integer param, cond=%d, index %d, type %d OK: %d.\n", isCondition ? 1 : 0, index, (int)type, in);
 		return in;
 	}
 
-	virtual long GetObjectParam(int index) final
+	virtual long GetObject(int index)
 	{
 		// If condition, getParamObject() returns a PARAM_OBJECT; dereference it and read its OIList var via Java side
 		if (isCondition)
 		{
 			LOGV("Getting object param, cond=%d, index %d, type %d.\n", isCondition ? 1 : 0, index, (int)Params::Object);
-			const std::int32_t oiListInt = threadEnv->CallIntMethod(javaExtPtr, getActOrCondParamInt, javaActOrCndObj, index, (int)Params::Object);
+			const std::int32_t oiListInt = mainThreadJNIEnv->CallIntMethod(javaExtPtr, getActOrCondParamInt, javaActOrCndObj, index, (int)Params::Object);
 			JNIExceptionCheck();
 			LOGV("Got object param, cond=%d, index %d OK: %i.\n", isCondition ? 1 : 0, index, oiListInt);
 			return oiListInt;
@@ -1267,7 +1131,7 @@ struct ConditionOrActionManager_Android final : ACEParamReader
 
 		// Not sure if this can have a zero selection and thus return null, but allow it
 		JNIExceptionCheck();
-		jobject jObj = threadEnv->CallObjectMethod(javaActOrCndObj, isCondition ? getCndParamObject : getActParamObject, javaExtRHPtr, index);
+		jobject jObj = mainThreadJNIEnv->CallObjectMethod(javaActOrCndObj, isCondition ? getCndParamObject : getActParamObject, javaExtRHPtr, index);
 		JNIExceptionCheck();
 		if (jObj == nullptr)
 			return 0; // null
@@ -1297,7 +1161,7 @@ jmethodID ConditionOrActionManager_Android::getActOrCondParamInt,
 	ConditionOrActionManager_Android::getCndParamString, ConditionOrActionManager_Android::getCndParamFloat, ConditionOrActionManager_Android::getCndParamObject,
 	ConditionOrActionManager_Android::setCndRetInt, ConditionOrActionManager_Android::setCndRetFloat, ConditionOrActionManager_Android::setCndRetString;
 jfieldID ConditionOrActionManager_Android::getRH;
-#elif defined(__APPLE__)
+#else
 
 extern "C"
 {
@@ -1328,46 +1192,43 @@ extern "C"
 
 // segregate to prevent two iOS exts conflicting
 inline namespace FusionInternals {
-struct ConditionOrActionManager_iOS final : ACEParamReader
+struct ConditionOrActionManager_iOS : ACEParamReader
 {
-	::Extension* const ext;
-	void * const objCActOrCndObj;
-	const bool isCondition;
+	::Extension* ext;
+	void * objCActOrCndObj;
+	bool isCondition;
 
 	ConditionOrActionManager_iOS(bool isCondition, Extension* ext, void * objCActOrCndObj)
 		: ext(ext), objCActOrCndObj(objCActOrCndObj), isCondition(isCondition)
 	{
 	}
-	ConditionOrActionManager_iOS() = delete;
-	ConditionOrActionManager_iOS(const ConditionOrActionManager_iOS &) = delete;
-	ConditionOrActionManager_iOS(const ConditionOrActionManager_iOS &&) = delete;
 
 	// Inherited via ACEParamReader
-	virtual float GetFloatParam(int index) final
+	virtual float GetFloat(int index)
 	{
 		LOGV("Getting float param, cond=%d, index %d.\n", isCondition ? 1 : 0, index);
-		const double f = (isCondition ? DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, cndGetParamExpDouble) : DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, actGetParamExpDouble))(ext->objCExtPtr, objCActOrCndObj, index);
+		double f = (isCondition ? DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, cndGetParamExpDouble) : DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, actGetParamExpDouble))(ext->objCExtPtr, objCActOrCndObj, index);
 		LOGV("Got float param, cond=%d, index %d OK: %f.\n", isCondition ? 1 : 0, index, f);
 		return (float)f;
 	}
 
-	virtual const TCHAR* GetStringParam(int index) final
+	virtual const TCHAR* GetString(int index)
 	{
 		LOGV("Getting string param, cond=%d, index %d.\n", isCondition ? 1 : 0, index);
-		const TCHAR* const str = (isCondition ? DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, cndGetParamExpString) : DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, actGetParamExpString))(ext->objCExtPtr, objCActOrCndObj, index);
+		const TCHAR* str = (isCondition ? DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, cndGetParamExpString) : DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, actGetParamExpString))(ext->objCExtPtr, objCActOrCndObj, index);
 		LOGV("Got string param, cond=%d, index %d OK: \"%s\".\n", isCondition ? 1 : 0, index, str);
 		return str;
 	}
 
-	virtual std::int32_t GetIntegerParam(int index, Params type) final
+	virtual std::int32_t GetInteger(int index, Params type)
 	{
 		LOGV("Getting integer param, cond=%d, index %d, type %d.\n", isCondition ? 1 : 0, index, (int)type);
-		const std::int32_t in = (isCondition ? DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, cndGetParamExpression) : DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, actGetParamExpression))(ext->objCExtPtr, objCActOrCndObj, index, (int)type);
+		std::int32_t in = (isCondition ? DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, cndGetParamExpression) : DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, actGetParamExpression))(ext->objCExtPtr, objCActOrCndObj, index, (int)type);
 		LOGV("Got integer param, cond=%d, index %d, type %d OK: %i.\n", isCondition ? 1 : 0, index, (int)type, in);
 		return in;
 	}
 
-	virtual long GetObjectParam(int index) final
+	virtual long GetObject(int index)
 	{
 		// If condition, the parameter look-up gets an EventParam from runtime, which we dereference into a OINUM
 		if (isCondition)
@@ -1390,15 +1251,13 @@ struct ConditionOrActionManager_iOS final : ACEParamReader
 	}
 };
 } // namespace FusionInternals
-#else
-	#error Unexpected platform
 #endif
 
 #ifdef _WIN32
 long FusionAPI Edif::ConditionJump(RUNDATA * rdPtr, long param1, long param2)
 {
 	Extension * const ext = ((RunObject*)rdPtr)->GetExtension();
-	const int ID = ForbiddenInternals::GetEventNumber(((RunObject*)rdPtr));
+	int ID = ForbiddenInternals::GetEventNumber(((RunObject*)rdPtr));
 	ConditionOrActionManager_Windows params(true, (RunObject*)rdPtr, param1, param2);
 #elif defined(__ANDROID__)
 ProjectFunc jlong conditionJump(JNIEnv *, jobject, jlong extPtr, int ID, CCndExtension cndExt)
@@ -1407,14 +1266,12 @@ ProjectFunc jlong conditionJump(JNIEnv *, jobject, jlong extPtr, int ID, CCndExt
 	ConditionOrActionManager_Android params(true, ext, (jobject)cndExt);
 	global<jobject> lastCEvent = ext->Runtime.curCEvent.swap_out(); // prevent subfunctions causing this variable to be incorrect
 	ext->Runtime.curCEvent = global((jobject)cndExt, "Current Cnd ext");
-#elif defined(__APPLE__)
+#else
 ProjectFunc long PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _conditionJump(void * cppExtPtr, int ID, void * cndExt))
 {
 	Extension* const ext = (Extension*)cppExtPtr;
 	ConditionOrActionManager_iOS params(true, ext, cndExt);
 	ext->Runtime.curCEvent = cndExt;
-#else
-	#error Unexpected platform
 #endif
 	LOGV(PROJECT_NAME _T(" Condition ID %i start.\n"), ID);
 
@@ -1470,7 +1327,7 @@ ProjectFunc void actionJump(JNIEnv *, jobject, jlong extPtr, jint ID, CActExtens
 	const jobject lastAct = ext->Runtime.curRH4ActBasedOnCEventOnly;
 	ext->Runtime.curRH4ActBasedOnCEventOnly = ext->Runtime.curCEvent.ref;
 #define actreturn /* void */
-#elif defined(__APPLE__)
+#else
 ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _actionJump(void * cppExtPtr, int ID, void * act))
 {
 	Extension* ext = (Extension*)cppExtPtr;
@@ -1478,8 +1335,6 @@ ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _actionJump(
 	auto lastCEvent = ext->Runtime.curCEvent;
 	ext->Runtime.curCEvent = act;
 #define actreturn /* void */
-#else
-	#error Unexpected platform
 #endif
 	LOGV(PROJECT_NAME _T(" Action ID %i start.\n"), ID);
 
@@ -1516,7 +1371,7 @@ ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _actionJump(
 
 #ifdef __ANDROID__
 
-struct ExpressionManager_Android final : ACEParamReader {
+struct ExpressionManager_Android : ACEParamReader {
 	CNativeExpInstance expJavaObj;
 	JavaAndCString strings[16];
 	int stringIndex = 0;
@@ -1531,62 +1386,58 @@ struct ExpressionManager_Android final : ACEParamReader {
 		ourAceIndex = aceIndex++;
 		if (expClass.invalid())
 		{
-			expClass = global<jclass>(threadEnv->GetObjectClass(expJavaObj), "static global<> expClass, from ExpressionManager ctor");
+			expClass = global<jclass>(mainThreadJNIEnv->GetObjectClass(expJavaObj), "static global<> expClass, from ExpressionManager ctor");
 			// these aren't memory, just ID numbers, which don't change during app lifetime
-			getParamInt = threadEnv->GetMethodID(expClass, "getParamInt", "()I");
-			getParamFloat = threadEnv->GetMethodID(expClass, "getParamFloat", "()F");
-			getParamString = threadEnv->GetMethodID(expClass, "getParamString", "()Ljava/lang/String;");
-			setRetInt = threadEnv->GetMethodID(expClass, "setReturnInt", "(I)V");
-			setRetFloat = threadEnv->GetMethodID(expClass, "setReturnFloat", "(F)V");
-			setRetString = threadEnv->GetMethodID(expClass, "setReturnString", "(Ljava/lang/String;)V");
+			getParamInt = mainThreadJNIEnv->GetMethodID(expClass, "getParamInt", "()I");
+			getParamFloat = mainThreadJNIEnv->GetMethodID(expClass, "getParamFloat", "()F");
+			getParamString = mainThreadJNIEnv->GetMethodID(expClass, "getParamString", "()Ljava/lang/String;");
+			setRetInt = mainThreadJNIEnv->GetMethodID(expClass, "setReturnInt", "(I)V");
+			setRetFloat = mainThreadJNIEnv->GetMethodID(expClass, "setReturnFloat", "(F)V");
+			setRetString = mainThreadJNIEnv->GetMethodID(expClass, "setReturnString", "(Ljava/lang/String;)V");
 		}
 	}
-	ExpressionManager_Android() = delete;
-	ExpressionManager_Android(const ExpressionManager_Android &) = delete;
-	ExpressionManager_Android(const ExpressionManager_Android &&) = delete;
-
 	void SetValue(int a) {
-		threadEnv->CallVoidMethod(expJavaObj, setRetInt, a);
+		mainThreadJNIEnv->CallVoidMethod(expJavaObj, setRetInt, a);
 	}
 	void SetValue(float a) {
-		threadEnv->CallVoidMethod(expJavaObj, setRetFloat, a);
+		mainThreadJNIEnv->CallVoidMethod(expJavaObj, setRetFloat, a);
 	}
 	void SetValue(const char * a) {
 		LOGV("Setting expression return as text...\n");
 		// Convert into Java memory
 		jstring jStr = CStrToJStr(a);
-		threadEnv->CallVoidMethod(expJavaObj,  setRetString, jStr);
+		mainThreadJNIEnv->CallVoidMethod(expJavaObj,  setRetString, jStr);
 		JNIExceptionCheck();
-		threadEnv->DeleteLocalRef(jStr); // not strictly needed, it should auto-free when expressionJump ends, but can't hurt
+		mainThreadJNIEnv->DeleteLocalRef(jStr); // not strictly needed, it should auto-free when expressionJump ends, but can't hurt
 		JNIExceptionCheck();
 		LOGV("Setting expression return as text \"%s\" OK.\n", a);
 	}
 
 	// Inherited via ACEParamReader
-	virtual float GetFloatParam(int index) final
+	virtual float GetFloat(int index)
 	{
 		LOGV("Getting float param, expr, index %d OK.\n", index);
-		const float f = threadEnv->CallFloatMethod(expJavaObj, getParamFloat);
+		const float f = mainThreadJNIEnv->CallFloatMethod(expJavaObj, getParamFloat);
 		LOGV("Got float param, expr, index %d OK: %f.\n", index, (double)f);
 		return f;
 	}
 
-	virtual const TCHAR * GetStringParam(int index) final
+	virtual const TCHAR * GetString(int index)
 	{
 		LOGV("Getting string param, expr, index %d.\n", index);
-		strings[stringIndex].init((jstring)threadEnv->CallObjectMethod(expJavaObj, getParamString));
+		strings[stringIndex].init((jstring)mainThreadJNIEnv->CallObjectMethod(expJavaObj, getParamString));
 		LOGV("Got string param, expr, index %d OK: %s.\n", index, strings[stringIndex].str().data());
 		return strings[stringIndex++].str().data();
 	}
 
-	virtual std::int32_t GetIntegerParam(int index, Params) final
+	virtual std::int32_t GetInteger(int index, Params)
 	{
 		LOGV("Getting integer param, expr, index %d OK.\n", index);
-		const std::int32_t i = threadEnv->CallIntMethod(expJavaObj, getParamInt);
+		const std::int32_t i = mainThreadJNIEnv->CallIntMethod(expJavaObj, getParamInt);
 		LOGV("Got integer param, expr, index %d OK: %i.\n", index, i);
 		return i;
 	}
-	virtual long GetObjectParam(int) final
+	virtual long GetObject(int)
 	{
 		// Expressions can't use object parameters
 		return 0;
@@ -1610,29 +1461,41 @@ jmethodID ExpressionManager_Android::setRetInt, ExpressionManager_Android::setRe
 
 struct ExpressionManager_Windows : ACEParamReader {
 	RunObject * rdPtr;
+	bool isOneOrLess = false;
 	int param = 0;
 	ExpressionManager_Windows(RunObject * rdPtr) : rdPtr(rdPtr)
 	{
 	}
+	void SetOneOrLess(long param)
+	{
+		isOneOrLess = true;
+		this->param = param;
+	}
 
 	// Inherited via ACEParamReader
-	virtual float GetFloatParam(int index) override
+	virtual float GetFloat(int index) override
 	{
+		if (isOneOrLess && index == 0)
+			return *(float*)&param;
 		int i = (int)CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM_1 + (index > 0), TYPE_FLOAT, index);
 		return *(float*)&i;
 	}
 
-	virtual const TCHAR * GetStringParam(int index) override
+	virtual const TCHAR * GetString(int index) override
 	{
+		if (isOneOrLess && index == 0)
+			return (const TCHAR*)param;
 		// We don't have to free this memory; Fusion will manage it
 		return (const TCHAR *)CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM_1 + (index > 0), TYPE_STRING, index);
 	}
 
-	virtual std::int32_t GetIntegerParam(int index, Params) override
+	virtual std::int32_t GetInteger(int index, Params) override
 	{
+		if (isOneOrLess && index == 0)
+			return param;
 		return (std::int32_t)CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM_1 + (index > 0), TYPE_INT, index);
 	}
-	virtual long GetObjectParam(int)
+	virtual long GetObject(int)
 	{
 		// Expressions can't use object parameters
 		return 0;
@@ -1657,20 +1520,16 @@ struct ExpressionManager_Windows : ACEParamReader {
 	}
 
 };
-#elif defined(__APPLE__)
+#else
 // segregate to prevent two iOS exts conflicting
 inline namespace FusionInternals {
-struct ExpressionManager_iOS final : ACEParamReader {
+struct ExpressionManager_iOS : ACEParamReader {
 	Extension* const ext;
 
 	ExpressionManager_iOS(Extension* ext) :
 		ext(ext)
 	{
 	}
-	ExpressionManager_iOS() = delete;
-	ExpressionManager_iOS(const ExpressionManager_iOS &) = delete;
-	ExpressionManager_iOS(const ExpressionManager_iOS &&) = delete;
-
 	void SetValue(int a) {
 		DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, expSetReturnInt)(ext->objCExtPtr, a);
 	}
@@ -1682,7 +1541,7 @@ struct ExpressionManager_iOS final : ACEParamReader {
 	}
 
 	// Inherited via ACEParamReader
-	virtual float GetFloatParam(int index) final
+	virtual float GetFloat(int index)
 	{
 		LOGV("Getting float param, expr, index %d OK.\n", index);
 		float f = DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, expGetParamFloat)(ext->objCExtPtr);
@@ -1690,7 +1549,7 @@ struct ExpressionManager_iOS final : ACEParamReader {
 		return f;
 	}
 
-	virtual const TCHAR* GetStringParam(int index) final
+	virtual const TCHAR* GetString(int index)
 	{
 		LOGV("Getting string param, expr, index %d.\n", index);
 		const TCHAR* str = DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, expGetParamString)(ext->objCExtPtr);
@@ -1698,14 +1557,14 @@ struct ExpressionManager_iOS final : ACEParamReader {
 		return str;
 	}
 
-	virtual std::int32_t GetIntegerParam(int index, Params) final
+	virtual std::int32_t GetInteger(int index, Params)
 	{
 		LOGV("Getting integer param, expr, index %d OK.\n", index);
 		std::int32_t i = DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, expGetParamInt)(ext->objCExtPtr);
 		LOGV("Got integer param, expr, index %d OK: %d.\n", index, i);
 		return i;
 	}
-	virtual long GetObjectParam(int) final
+	virtual long GetObject(int)
 	{
 		// Expressions can't use object parameters
 		return 0;
@@ -1720,16 +1579,10 @@ struct ExpressionManager_iOS final : ACEParamReader {
 	}
 };
 } // namespace FusionInternals
-#else
-	#error Unexpected platform
 #endif
 
 #ifdef _WIN32
-// Entry point for Expression callback.
-// @remarks The long parameter is rh4ExpTokens, intended to be passed to GET_PARAM_1/CncGet*ExpressionParameter,
-// but in CF2.5 runtime at least, the callbacks ignore the passed param and read rh4ExpTokens from rhPtr directly.
-// TODO: Investigate the runtime version this long started being ignored.
-long FusionAPI Edif::ExpressionJump(RUNDATA * rdPtr, long)
+long FusionAPI Edif::ExpressionJump(RUNDATA * rdPtr, long param)
 {
 	const int ID = ForbiddenInternals::GetEventNumber((RunObject*)rdPtr);
 	Extension * const ext = ((RunObject*)rdPtr)->GetExtension();
@@ -1745,36 +1598,29 @@ ProjectFunc void expressionJump(JNIEnv *, jobject, jlong extPtr, jint ID, CNativ
 	// whereas an expresssion is a sub-variable of a CEvent.
 	//if (ext->Runtime.curCEvent.invalid())
 	//	ext->Runtime.curCEvent = global((jobject)expU, "Current Exp ext");
-#elif defined(__APPLE__)
+#else
 ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _expressionJump(void * cppExtPtr, int ID))
 {
 	Extension* ext = (Extension*)cppExtPtr;
 	ExpressionManager_iOS params(ext);
-#else
-	#error Unexpected platform
 #endif
 
 	if (Edif::SDK->ExpressionFunctions.size() < (unsigned int)ID)
-	{
-		const long result = ext->UnlinkedExpression(ID);
-		params.SetReturnType(ExpReturnType::Integer);
-		return params.SetValue((int)result);
-	}
+		return params.SetValue((int)ext->UnlinkedExpression(ID));
 
 	void * Function = Edif::SDK->ExpressionFunctions[ID];
 
 	if (!Function)
-	{
-		const long result = ext->UnlinkedExpression(ID);
-		params.SetReturnType(ExpReturnType::Integer);
-		return params.SetValue((int)result);
-	}
+		return params.SetValue((int)ext->UnlinkedExpression(ID));
 
 	const ACEInfo * info = Edif::SDK->ExpressionInfos[ID];
 	ExpReturnType ExpressionRet = info->Flags.ef;
 
 	int ParameterCount = info->NumOfParams;
-#ifdef __ANDROID__
+#if _WIN32
+	if (ParameterCount <= 1)
+		((ExpressionManager_Windows)params).SetOneOrLess(param);
+#elif defined(__ANDROID__)
 	// Java variables related to object selection and current event are cached: invalidate them
 	ext->Runtime.InvalidateByNewACE();
 #endif
@@ -1812,7 +1658,7 @@ ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _expressionJ
 		switch (info->Parameter[i].ep)
 		{
 		case ExpParams::String:
-			Parameters[i] = (long)params.GetStringParam(i);
+			Parameters[i] = (long)params.GetString(i);
 
 			// Catch null string parameters and return "" or 0 as appropriate
 			if (!Parameters[i])
@@ -1831,11 +1677,11 @@ ProjectFunc void PROJ_FUNC_GEN(PROJECT_TARGET_NAME_UNDERSCORES_RAW, _expressionJ
 		case ExpParams::Integer: // Handles float as well
 			if ((info->FloatFlags & (1 << i)) != 0)
 			{
-				float f = params.GetFloatParam(i);
+				float f = params.GetFloat(i);
 				Parameters[i] = *(int*)&f;
 			}
 			else
-				Parameters[i] = params.GetIntegerParam(i, (Params)0);
+				Parameters[i] = params.GetInteger(i, (Params)0);
 			break;
 		default:
 		{
@@ -2000,7 +1846,7 @@ int Edif::GetDependency (char *& Buffer, size_t &Size, const TCHAR * FileExtensi
 	Buffer = (char *)(void *) darkExtJSON;
 	Size = darkExtJSONSize;
 	return DependencyWasResource;
-#elif defined(__APPLE__)
+#else
 	if (_tcsicmp(FileExtension, _T("json")))
 		return DependencyNotFound;
 
@@ -2037,8 +1883,6 @@ int Edif::GetDependency (char *& Buffer, size_t &Size, const TCHAR * FileExtensi
 	AAssetDir_close(assetDir);
 	return DependencyWasFile;
 #endif // File reading
-#else
-	#error Unexpected platform
 #endif // _WIN32
 }
 
@@ -2213,13 +2057,13 @@ char* Edif::ConvertAndCopyString(char* str, const std::string_view & utf8String,
 #endif // _UNICODE
 
 
+#if defined(_DEBUG)
+
+
 Edif::recursive_mutex::recursive_mutex()
 {
-#if defined(_DEBUG)
 	this->log << "New recursive mutex.\n"sv;
-#endif
 }
-#if defined(_DEBUG)
 Edif::recursive_mutex::~recursive_mutex()
 {
 	this->log << "Recursive mutex dying.\n"sv;
@@ -2324,6 +2168,9 @@ void Edif::recursive_mutex::unlock(edif_lock_debugParams)
 
 #else // Not debug
 
+Edif::recursive_mutex::recursive_mutex()
+{
+}
 Edif::recursive_mutex::~recursive_mutex()
 {
 }

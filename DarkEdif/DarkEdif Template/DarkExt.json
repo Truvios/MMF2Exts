@@ -2,13 +2,13 @@
 	// 4-character identifer that uniquely identifies your extension.
 	// Can be letters, numbers, or punctuation, but must be 4 ASCII characters.
 	"Identifier": "EXMP",
-	"Dependencies": [ "" ],
+	"Dependencies": "",
 	"UK English": {
 		"About": {
 			"Name": "DarkEdif Template",
 			"Author": "Your Name",
 			"Comment": "A sentence or two to describe your extension",
-			"Copyright": "Copyright \u00A9 2026 by Your Name",
+			"Copyright": "Copyright \u00A9 2025 by Your Name",
 			"Help": "Help/Example.chm",
 			"URL": "https://www.example.com/"
 		},

@@ -80,59 +80,53 @@ window['darkEdif'] = (window['darkEdif'] && window['darkEdif'].sdkVersion >= 20)
 
 	this['Properties'] = function(ext, edPtrFile, extVersion) {
 		// DarkEdif SDK stores offset of DarkEdif props away from start of EDITDATA inside private data.
-		// eHeader is 20 bytes, so privateData should be 20+ bytes.
-		// Note that edPtrFile points right after eHeader, not before.
+		// eHeader is 20 bytes, so this should be 20+ bytes.
 		if (ext.ho.privateData < 20) {
-			// edPtrFile should point just after eHeader. If you read from edPtrFile
-			// before calling Properties ctor, edPtrFile.pointer will be moved, making it incorrect.
-			throw "Not smart properties - eHeader missing or file pointer incorrect?";
+			throw "Not smart properties - eHeader missing?";
 		}
-		// Skip data between eHeader and Props. Note edPtrFile points right after eHeader.
-		edPtrFile.skipBytes(ext.ho.privateData - 20);
-		
-		// Read DarkEdif SDK header:
-		// header version uint32, hash uint32, hashtypes uint32, numprops uint16, pad uint16, sizeBytes uint32
+		// DarkEdif SDK header read:
+		// header uint32, hash uint32, hashtypes uint32, numprops uint16, pad uint16, sizeBytes uint32 (includes whole EDITDATA)
 		// if prop set v2, then uint64 editor checkbox ptr
-		// Note sizeBytes includes whole EDITDATA.
-		const verStr = String.fromCharCode.apply('', (new Uint8Array(edPtrFile.readBuffer(4))).reverse());
+		// then checkbox list, one bit per checkbox, including non-checkbox properties
+		// so skip numProps / 8 bytes
+		// then moving to Data list:
+		// size uint32 (includes whole Data), propType uint16, propNameSize uint8, propname u8 (lowercased), then data bytes
+
+		let bytes = edPtrFile.ccfBytes.slice(edPtrFile.pointer);
+		
+		edPtrFile.skipBytes(ext.ho.privateData - 20); // sub size of eHeader; edPtrFile won't start with eHeader
+		const verBuff = new Uint8Array(edPtrFile.readBuffer(4));
+		const verStr = String.fromCharCode.apply('', verBuff.reverse());
 		let propVer;
 		if (verStr == 'DAR2') {
 			propVer = 2;
 		} else if (verStr == 'DAR1') {
 			propVer = 1;
 		} else {
-			// edPtrFile should point right after eHeader. If you read from edPtrFile
-			// before calling Properties ctor, edPtrFile.pointer will be moved, making it incorrect.
-			throw "Version string " + verStr + " unknown. Did you not restore the file offset before Properties ctor?";
+			throw "Version string " + verStr + " unknown. Did you restore the file offset?";
 		}
-		// Read hash, hashTypes, numProps, pad, sizeBytes, visibleEditorProps
-		const header = new Uint8Array(edPtrFile.readBuffer(4 + 4 + 2 + 2 + 4 + (propVer > 1 ? 8 : 0)));
-		const headerDV = new DataView(header.buffer);
+		// Pull out hash, hashTypes, numProps, pad, sizeBytes, visibleEditorProps
+		let header = new Uint8Array(edPtrFile.readBuffer(4 + 4 + 2 + 2 + 4 + (propVer > 1 ? 8 : 0)));
+		let headerDV = new DataView(header.buffer);
 		this.numProps = headerDV.getUint16(4 + 4, true); // Skip past hash and hashTypes
-		
-		// sizeBytes includes the whole EDITDATA
-		this.sizeBytes = headerDV.getUint32(4 + 4 + 2 + 2, true); // skip past hash, hashTypes, numProps, pad
+		this.sizeBytes = headerDV.getUint32(4 + 4 + 4, true); // skip past numProps and pad
 
-		// Read past the DarkEdif Props header
-		const editData = edPtrFile.readBuffer(
+		let editData = edPtrFile.readBuffer(
 			this.sizeBytes -
-			// skip eHeader to Props
-			ext.ho.privateData -
-			// Skip verStr and the rest of DarkEdif Props header we already read
-			(4 + header.byteLength)
+			// skip area between eHeader -> Props
+			(ext.ho.privateData - 20) -
+			// Skip DarkEdif header
+			header.byteLength
 		);
-		
-		// After the header, the data starts with checkbox list, one bit per checkbox,
-		// including non-checkbox properties, so read numProps / 8 bytes for that.
 		this.chkboxes = editData.slice(0, Math.ceil(this.numProps / 8));
 		let that = this;
-		const IsComboBoxProp = function(propTypeID) {
+		let IsComboBoxProp = function(propTypeID) {
 			// PROPTYPE_COMBOBOX, PROPTYPE_COMBOBOXBTN, PROPTYPE_ICONCOMBOBOX
 			return propTypeID == 7 || propTypeID == 20 || propTypeID == 24;
 		};
-		const RuntimePropSet = function(data) {
-			const rsDV = new DataView(data.propData.buffer);
-			const rs = /* RuntimePropSet */ { 
+		let RuntimePropSet = function(data) {
+			let rsDV = new DataView(data.propData.buffer);
+			let rs = /* RuntimePropSet */ { 
 				// Always 'S', compared with 'L' for non-set list.
 				setIndicator: String.fromCharCode(rsDV.getUint8(0)),
 				// Number of repeats of this set, 1 is minimum and means one of this set
@@ -144,10 +138,10 @@ window['darkEdif'] = (window['darkEdif'] && window['darkEdif'].sdkVersion >= 20)
 				// Name property JSON index that will appear in list when switching set entry
 				setNameJSONPropIndex: rsDV.getUint16(1 + (2 * 3), true),
 				// Current set index selected (0+), present at runtime too, but not used there
-				getIndexSelected: function() {
+				get setIndexSelected() {
 					return rsDV.getUint16(1 + (2 * 4), true);
 				},
-				setIndexSelected: function(i) {
+				set setIndexSelected(i) {
 					rsDV.setUint16(1 + (2 * 4), i, true);
 				},
 				// Set name, as specified in JSON. Don't confuse with user-specified set name.
@@ -157,7 +151,7 @@ window['darkEdif'] = (window['darkEdif'] && window['darkEdif'].sdkVersion >= 20)
 				throw "Not a prop set!";
 			return rs;
 		};
-		const GetPropertyIndex = function(chkIDOrName) {
+		let GetPropertyIndex = function(chkIDOrName) {
 			if (propVer > 1) {
 				let jsonIdx = -1;
 				if (typeof chkIDOrName == 'number') {
@@ -191,13 +185,13 @@ window['darkEdif'] = (window['darkEdif'] && window['darkEdif'].sdkVersion >= 20)
 						}
 						// It's within this set's range
 						else if (jsonIdx >= rs.firstSetJSONPropIndex && jsonIdx <= rs.lastSetJSONPropIndex) {
-							if (rs.getIndexSelected() > 0) {
+							if (rs.setIndexSelected > 0) {
 								for (let j = 0; ;) {
 									data = that.props[++i];
 									
 									// Skip until end of this entry, then move to next prop
 									if (data.propJSONIndex == rs.lastSetJSONPropIndex) {
-										if (++j == rs.getIndexSelected()) {
+										if (++j == rs.setIndexSelected) {
 											data = that.props[++i];
 											break;
 										}
@@ -313,7 +307,7 @@ window['darkEdif'] = (window['darkEdif'] && window['darkEdif'].sdkVersion >= 20)
 				return -1;
 			}
 			
-			return dv.getUint16(2 * (1 + idx), true)
+			return imgID.getUint16(2 * (1 + idx), true)
 		};
 		this['GetPropertyNumImages'] = function(chkIDOrName, imgID) {
 			const idx = GetPropertyIndex(chkIDOrName);
@@ -348,7 +342,7 @@ window['darkEdif'] = (window['darkEdif'] && window['darkEdif'].sdkVersion >= 20)
 			this.runSetEntry = runSetEntry;
 			
 			this.runPropSet = new RuntimePropSet(runSetEntry);
-			this.runPropSet.setIndexSelected(0);
+			this.runPropSet.setIndexSelected = 0;
 			this.firstIt = true;
 			let thatToo = this;
 			this.next = function() {
@@ -356,11 +350,11 @@ window['darkEdif'] = (window['darkEdif'] && window['darkEdif'].sdkVersion >= 20)
 				if (thatToo.firstIt) {
 					thatToo.firstIt = false;
 				} else {
-					thatToo.runPropSet.setIndexSelected(thatToo.runPropSet.getIndexSelected() + 1);
+					++thatToo.runPropSet.setIndexSelected;
 				}
 				return {
-					value: thatToo.runPropSet.getIndexSelected(),
-					done: thatToo.runPropSet.getIndexSelected() >= thatToo.runPropSet.numRepeats
+					value: thatToo.runPropSet.setIndexSelected,
+					done: thatToo.runPropSet.setIndexSelected >= thatToo.runPropSet.numRepeats
 				};
 			};
 			this[Symbol.iterator] = function () { return this; };
@@ -377,19 +371,13 @@ window['darkEdif'] = (window['darkEdif'] && window['darkEdif'].sdkVersion >= 20)
 			throw "No set found with name " + setName + ".";
 		}
 
-		// Then moving to Data stream:
-		// sizeBytes uint32, propType uint16, [propJSONIndex uint16 - v2 only], propNameSize uint8,
-		// propName u8 (lowercased), data u8 (sizeBytes - propNameSize bytes)
-		// then next Data starts.
-		// v1 has combo list properties data as text; v2 has a starter S for prop set, L for list.
-		// Format hexpat is available.
 		this.props = [];
 		const data = editData.slice(this.chkboxes.length);
 		const dataDV = new DataView(new Uint8Array(data).buffer);
 
 		this.textDecoder = null;
-		if (window['TextDecoder'] != null) {
-			this.textDecoder = new window['TextDecoder']();
+		if (globalThis['TextDecoder'] != null) {
+			this.textDecoder = new globalThis['TextDecoder']();
 		}
 		else {
 			// one byte = one char - should suffice for basic ASCII property names

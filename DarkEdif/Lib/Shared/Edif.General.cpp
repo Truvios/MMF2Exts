@@ -34,15 +34,6 @@ __declspec(dllexport) BOOL WINAPI DllMain(HINSTANCE hDLL, std::uint32_t dwReason
 int FusionAPI Initialize(mv *mV, int quiet)
 {
 #pragma DllExportHint
-	// Prevent double-initialization, when Fusion calls this for main app and sub-apps at runtime.
-	// Our ext could be only in a sub-app, or only in a main app, or both, so we don't check mv->get_ParentApp(),
-	// we just init SDK in singleton and rely on Initialize being only called by the main thread to prevent races.
-	if (Edif::SDK)
-	{
-		LOGV(_T("Discarding excessive Initialize() call; Edif::SDK already initialized.\n"));
-		return 0;
-	}
-
 	return Edif::Init(mV, quiet != FALSE);
 }
 
@@ -99,29 +90,24 @@ void FusionAPI UnloadObject(mv * mV, EDITDATA * edPtr, int reserved)
 }
 
 
-// This is pointed to by Dependencies, as a stream of null-terminated TCHAR strings.
-static TCHAR singleton[1024];
 const TCHAR * Dependencies[32] = {};
 
 const TCHAR ** FusionAPI GetDependencies()
 {
 #pragma DllExportHint
-	if (!Dependencies[0])
-	{
-		// CurLang shouldn't be used here; GetDependencies may be requested early
-		const json_value &DependenciesJSON = Edif::SDK->json["Dependencies"sv];
+	// This is pointed to by Dependencies.
+	static TCHAR singleton[1024];
 
+	if (!Dependencies)
+	{
+		const json_value &DependenciesJSON = Edif::SDK->json["Dependencies"sv];
 		TCHAR* singletonPtr = singleton;
 
 		std::size_t Offset = 0;
 
-		// If external JSON, add our own JSON to the requested list
 		if (Edif::ExternalJSON)
 		{
-			// We calculate filename live, assuming the MFX is being used like a dummy,
-			// and so we can't rely on the PROJECT_TARGET_NAME defines.
-			// +2 for the off chance of mfx being exactly MAX_PATH chars.
-			TCHAR JSONFilename [MAX_PATH + 2];
+			TCHAR JSONFilename [MAX_PATH];
 
 			GetModuleFileName (hInstLib, JSONFilename, sizeof (JSONFilename) / sizeof(*JSONFilename));
 
@@ -139,44 +125,21 @@ const TCHAR ** FusionAPI GetDependencies()
 
 			// We append it, then add a pointer to what we just appended
 			// to our pointer list
-			_tcscpy_s(singletonPtr, std::size(singleton), ++Iterator);
+			_tcscpy(singletonPtr, ++Iterator);
 			Dependencies[Offset++] = singletonPtr;
 			singletonPtr += _tcslen(singletonPtr) + 1;
 		}
 
-		// Add any other JSON dependencies, or abort
-		if (DependenciesJSON.type == json_none)
-			return Dependencies;
-
-		std::tstring tstr;
-		if (DependenciesJSON.type == json_string)
-		{
-			if (DependenciesJSON.u.string.length != 0)
-			{
-				tstr = DarkEdif::UTF8ToTString(DependenciesJSON);
-				_tcscpy_s(singletonPtr, std::size(singleton) - (singletonPtr - singleton), tstr.c_str());
-				Dependencies[Offset++] = singletonPtr;
-				singletonPtr += _tcslen(singletonPtr) + 1;
-			}
-
-			return Dependencies;
-		}
-
-		if (DependenciesJSON.type != json_array)
-			return DarkEdif::MsgBox::Error(_T("GetDependencies() error"), _T("DarkExt.json contains incorrect Dependencies type.")), nullptr;
-
-		// Limit of 31 entries, as Dependencies must end with a null entry.
-		// If JSON will be inserted as dependency too, then limit is 30.
-		if (DependenciesJSON.u.array.length > std::size(Dependencies) - (Edif::ExternalJSON ? 2 : 1))
-			return DarkEdif::MsgBox::Error(_T("GetDependencies() error"), _T("DarkExt.json contains too many dependencies.")), nullptr;
-
 		for (unsigned int i = 0; i < DependenciesJSON.u.array.length; ++i)
 		{
-			tstr = DarkEdif::UTF8ToTString(DependenciesJSON[i]);
-			_tcscpy_s(singletonPtr, std::size(singleton) - (singletonPtr - singleton), tstr.c_str());
+			std::tstring tstr = DarkEdif::UTF8ToTString(DependenciesJSON[i]);
+
+			_tcscpy(singletonPtr, tstr.c_str());
 			Dependencies[Offset++] = singletonPtr;
 			singletonPtr += tstr.size() + 1;
 		}
+
+		Dependencies[Offset] = 0;
 	}
 
 	return Dependencies;
@@ -213,12 +176,13 @@ std::int16_t ForbiddenInternals2::GetRunObjectInfos2(mv * mV, kpxRunInfos * info
 	static unsigned short EDITDATASize = UINT16_MAX;
 	if (EDITDATASize == UINT16_MAX)
 	{
-		// Populate with a guess in runtime builds too, although value shouldn't be used at runtime.
-#if defined(NOPROPS) || RuntimeBuild
+#ifdef NOPROPS
 		EDITDATASize = sizeof(EDITDATA);
 #elif EditorBuild
 		EDITDATASize = DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON();
-#endif
+#else
+		EDITDATASize = sizeof(EDITDATA);
+#endif // NOPROPS
 	}
 	infoPtr->EDITDATASize = EDITDATASize;
 
@@ -398,16 +362,18 @@ ProjectFunc jint getNumberOfConditions(JNIEnv *, jobject, jlong cptr)
 typedef jobject ByteBufferDirect;
 
 struct COIInternals {
-	static CreateObjectInfo MakeCreateObjectInfo(jobject o) {
-		return CreateObjectInfo(o);
+	static CreateObjectInfo&& MakeCreateObjectInfo(jobject o) {
+		return std::move(CreateObjectInfo(o));
 	}
 };
 ProjectFunc jlong createRunObject(JNIEnv * env, jobject javaExtPtr, ByteBufferDirect edPtr, jobject coi, jint version)
 {
-	void * const edPtrReal = threadEnv->GetDirectBufferAddress(edPtr);
-	LOGV("Note: threadEnv is %p, env is %p; javaExtPtr is %p, edPtr %p, edPtrReal %p, coi %p.\n", threadEnv, env, javaExtPtr, edPtr, edPtrReal, coi);
-	CreateObjectInfo coiReal = COIInternals::MakeCreateObjectInfo(coi);
-	Extension * const ext = new Extension((EDITDATA *)edPtrReal, javaExtPtr, &coiReal);
+	void * edPtrReal = mainThreadJNIEnv->GetDirectBufferAddress(edPtr);
+	LOGV("Note: mainThreadJNIEnv is %p, env is %p; javaExtPtr is %p, edPtr %p, edPtrReal %p, coi %p.\n", mainThreadJNIEnv, env, javaExtPtr, edPtr, edPtrReal, coi);
+	global<jobject> javaExtP(javaExtPtr, "createRunObject javaExtPtr");
+
+	CreateObjectInfo&& coiReal = COIInternals::MakeCreateObjectInfo(coi);
+	Extension * ext = new Extension((EDITDATA *)edPtrReal, javaExtPtr, &coiReal);
 	ext->Runtime.ObjectSelection.pExtension = ext;
 	return (jlong)ext;
 }
@@ -477,6 +443,8 @@ ProjectFunc void continueRunObject(JNIEnv *, jobject, jlong ext)
 }
 #endif // PAUSABLE_EXTENSION
 
+extern thread_local JNIEnv * threadEnv;
+
 static std::uint8_t UTF8_CHAR_WIDTH[] = {
 	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0x1F
@@ -496,11 +464,8 @@ static std::uint8_t UTF8_CHAR_WIDTH[] = {
 	4, 4, 4, 4, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xFF
 };
 
-// JNIEnv, used for C++ to Java access via JNI
-// https://docs.oracle.com/en/java/javase/11/docs/specs/jni/functions.html
-// Main thread's threadEnv is inited in JNI_OnLoad().
-// If this is null for your thread, call ext->Runtime.AttachJVMAccessForThisThread(), and detach when done.
-thread_local DE_JNIEnv * threadEnv = nullptr;
+// This is set in Edif::Runtime
+thread_local JNIEnv * threadEnv = nullptr;
 
 jstring CStrToJStr(const char * String)
 {
@@ -629,46 +594,220 @@ std::string ThreadIDToStr(std::thread::id id)
 	return str.str();
 }
 
-// Call via JNIExceptionCheck(). If a Java exception is pending, logs with fatal intensity and does not return to caller.
+void DarkEdif::LOGFInternal(PrintFHintInside const char * x, ...)
+{
+	va_list va;
+	va_start(va, x);
+	LogV(DARKEDIF_LOG_ERROR, x, va);
+	va_end(va);
+#if _DEBUG
+	fflush(stdout);
+	fflush(stderr);
+#endif
+	__android_log_write(ANDROID_LOG_FATAL, PROJECT_TARGET_NAME_UNDERSCORES, "Killed by extension " PROJECT_NAME ".");
+	if (threadEnv)
+	{
+#if _DEBUG
+		raise(SIGINT);
+#endif
+		threadEnv->FatalError("Killed by extension " PROJECT_NAME ". Look at previous logcat entries from " PROJECT_TARGET_NAME_UNDERSCORES " for details.");
+	}
+	else
+	{
+		__android_log_write(ANDROID_LOG_FATAL, PROJECT_TARGET_NAME_UNDERSCORES, "Killed from unattached thread! Running exit.");
+	}
+	exit(EXIT_FAILURE);
+}
+// Call via JNIExceptionCheck(). If a Java exception is pending, instantly dies.
 void Indirect_JNIExceptionCheck(const char * file, const char * func, int line)
 {
 	if (!threadEnv)
 	{
 		LOGF("JNIExceptionCheck() called before threadEnv was initialized.\n");
-		return; // LOGF() won't return, but it might code analysis a little confused
+		return;
 	}
-
-	// No Java exception, exit cleanly
 	if (!threadEnv->ExceptionCheck())
 		return;
-
-	// Describes exception to logcat under System.err or libc module
+	jthrowable exc = threadEnv->ExceptionOccurred();
 	threadEnv->ExceptionDescribe();
+	threadEnv->ExceptionClear(); // else GetObjectClass fails, which is dumb enough.
+	jclass exccls = threadEnv->GetObjectClass(exc);
+	jmethodID getMsgMeth = threadEnv->GetMethodID(exccls, "toString", "()Ljava/lang/String;");
 
-	std::string excStr = GetJavaExceptionStr();
+	jstring excStr = (jstring)threadEnv->CallObjectMethod(exc, getMsgMeth);
+	const char * c = threadEnv->GetStringUTFChars(excStr, NULL);
 	LOGF("JNIExceptionCheck() in file \"%s\", func \"%s\", line %d, found a JNI exception: %s.\n",
-		file, func, line, excStr.c_str());
+		file, func, line, c);
+
+	raise(SIGINT);
+	threadEnv->ReleaseStringUTFChars(excStr, c);
+	return;
 }
 std::string GetJavaExceptionStr()
 {
 	if (!threadEnv->ExceptionCheck())
-		LOGF("Do not call GetJavaExceptionStr() without a Java exception pending.\n");
+		return std::string("No exception!");
 	jthrowable exc = threadEnv->ExceptionOccurred();
-
-	// clear, else GetObjectClass fails, which is dumb enough.
-	threadEnv->ExceptionClear();
+	threadEnv->ExceptionClear(); // else GetObjectClass fails, which is dumb enough.
 	jclass exccls = threadEnv->GetObjectClass(exc);
-	assert(exccls);
 	jmethodID getMsgMeth = threadEnv->GetMethodID(exccls, "toString", "()Ljava/lang/String;");
-	assert(getMsgMeth);
 
-	const JavaAndCString excStr((jstring)threadEnv->CallObjectMethod(exc, getMsgMeth));
-	return std::string(excStr.str()); // return string copy
+	jstring excStr = (jstring)threadEnv->CallObjectMethod(exc, getMsgMeth);
+	const char * c = threadEnv->GetStringUTFChars(excStr, NULL);
+
+	std::string ret(c);
+
+	threadEnv->ReleaseStringUTFChars(excStr, c);
+	return ret;
 }
+
+
+#ifdef _DEBUG
+
+#include <iostream>
+#include <iomanip>
+#include <unwind.h>
+#include <dlfcn.h>
+
+namespace {
+
+	struct BacktraceState
+	{
+		void ** current;
+		void ** end;
+	};
+
+	static _Unwind_Reason_Code unwindCallback(struct _Unwind_Context * context, void * arg)
+	{
+		BacktraceState * state = static_cast<BacktraceState *>(arg);
+		uintptr_t pc = _Unwind_GetIP(context);
+		if (pc) {
+			if (state->current == state->end) {
+				return _URC_END_OF_STACK;
+			}
+			else {
+				*state->current++ = reinterpret_cast<void *>(pc);
+			}
+		}
+		return _URC_NO_REASON;
+	}
+
+}
+
+// Taken from https://stackoverflow.com/a/28858941
+size_t captureBacktrace(void ** buffer, size_t max)
+{
+	BacktraceState state = { buffer, buffer + max };
+	_Unwind_Backtrace(unwindCallback, &state);
+
+	return state.current - buffer;
+}
+#include <cxxabi.h>
+void dumpBacktrace(std::ostream & os, void ** buffer, size_t count)
+{
+	os << "Call stack, last function is bottommost:\n"sv;
+	size_t outputMemSize = 512;
+	char * outputMem = (char *)malloc(outputMemSize);
+
+	for (int idx = count - 1; idx >= 0; idx--) {
+		//	for (size_t idx = 0; idx < count; ++idx) {
+		const void * addr = buffer[idx];
+		const char * symbol = "";
+
+		Dl_info info;
+		if (dladdr(addr, &info) && info.dli_sname) {
+			symbol = info.dli_sname;
+		}
+		memset(outputMem, 0, outputMemSize);
+		int status = 0;
+		abi::__cxa_demangle(symbol, outputMem, &outputMemSize, &status);
+		os << "  #"sv << std::setw(2) << idx << ": "sv << addr << "  "sv << (status == 0 ? outputMem : symbol) << '\n';
+	}
+	free(outputMem);
+}
+//int signalCatches[] = { SIGABRT, SIGSEGV, SIGBUS, SIGPIPE };
+struct Signal {
+	int signalNum;
+	const char * signalName;
+	Signal(int s, const char * n) : signalNum(s), signalName(n) {}
+};
+static Signal signalCatches[] = {
+	//{SIGSEGV, "SIGSEGV" },
+	{SIGBUS, "SIGBUS"},
+	{SIGPIPE, "SIGPIPE"}
+	// Don't try to catch 33, SIGLWP?, it's the signal used for dumping thrreads post-abort
+};
+
+static void my_handler(const int code, siginfo_t * const si, void * const sc)
+{
+	static size_t numCatches = 0;
+	if (++numCatches > 3) {
+		exit(0);
+		return;
+	}
+
+#if DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_ERROR
+	const char * signalName = "Unknown";
+	for (std::size_t i = 0; i < std::size(signalCatches); ++i)
+	{
+		if (signalCatches[i].signalNum == code)
+		{
+			signalName = signalCatches[i].signalName;
+			break;
+		}
+	}
+#endif
+
+	const size_t max = 30;
+	void * buffer[max];
+	std::ostringstream oss;
+
+	dumpBacktrace(oss, buffer, captureBacktrace(buffer, max));
+
+	LOGI("%s\n", oss.str().c_str());
+	LOGE("signal code raised: %d, %s.\n", code, signalName);
+	// Breakpoint
+#ifdef _DEBUG
+	raise(SIGTRAP);
+#endif
+}
+static bool didSignals = false;
+
+static void prepareSignals()
+{
+	didSignals = true;
+
+	for (int i = 0; i < std::size(signalCatches); i++) {
+
+		struct sigaction sa;
+		struct sigaction sa_old;
+		memset(&sa, 0, sizeof(sa));
+		sigemptyset(&sa.sa_mask);
+		sa.sa_sigaction = my_handler;
+		sa.sa_flags = SA_SIGINFO;
+		if (sigaction(signalCatches[i].signalNum, &sa, &sa_old) != 0) {
+			LOGW("Failed to set up %s sigaction.\n", signalCatches[i].signalName);
+		}
+#if 0 && __ANDROID_API__ >= 28
+		struct sigaction64 sa64;
+		struct sigaction64 sa64_old;
+		memset(&sa64, 0, sizeof(sa64));
+		sigemptyset(&sa64.sa_mask);
+		sa.sa_sigaction = my_handler;
+		sa.sa_flags = SA_SIGINFO;
+		if (sigaction64(signalCatches[i].signalNum, &sa64, &sa64_old) != 0) {
+			LOGW("Failed to set up %s sigaction (64 bit).\n", signalCatches[i].signalName);
+		}
+#endif
+	}
+
+	LOGI("Set up %zu sigactions.\n", std::size(signalCatches));
+}
+#endif // _DEBUG
 
 // Included from root dir
 #if __has_include("ExtraAndroidNatives.h")
-#include "ExtraAndroidNatives.h"
+#include <ExtraAndroidNatives.h>
 #endif
 #ifndef EXTRAFUNCS
 #define EXTRAFUNCS /* none*/
@@ -690,48 +829,54 @@ ProjectFunc jint getRunObjectTextColor(JNIEnv*, jobject, jlong ext);
 ProjectFunc void setRunObjectFont(JNIEnv*, jobject, jlong ext, jobject fontInfo, jobject rcPtr);
 ProjectFunc void setRunObjectTextColor(JNIEnv*, jobject, jlong ext, int rgb);
 #endif
-static int JNI_LoadError(const char * err) {
-	jclass ex = threadEnv->FindClass("java/lang/UnsatisfiedLinkError");
-	if (ex)
-		threadEnv->ThrowNew(ex, err);
-	return JNI_ERR;
-}
 
-// Called by Java during System.loadLibrary on app start. Sets up extension's native functions, and Edif SDK.
-// Multiple loadLibrary on same SO won't load the library again or call JNI_OnLoad again.
-ProjectFunc jint JNICALL JNI_OnLoad(JavaVM * vm, [[maybe_unused]] void * reserved) {
-	// Get JNIEnv from VM; store in a DE_JNIEnv
-	jint error = vm->GetEnv(reinterpret_cast<void **>(&threadEnv), JNI_VERSION_1_6);
+ProjectFunc jint JNICALL JNI_OnLoad(JavaVM * vm, void * reserved) {
+	// https://developer.android.com/training/articles/perf-jni.html#native_libraries
+
+	jint error = vm->GetEnv(reinterpret_cast<void **>(&mainThreadJNIEnv), JNI_VERSION_1_6);
 	if (error != JNI_OK) {
-		// We don't have threadEnv, so we have to perish with native abort, instead of a Java error
 		LOGF("GetEnv failed with error %d.\n", error);
-		return JNI_ERR;
+		return -1;
 	}
 	global_vm = vm;
-	LOGV("GetEnv OK, returned %p.\n", threadEnv);
+	LOGV("GetEnv OK, returned %p.\n", mainThreadJNIEnv);
 
-	// Get jclass with threadEnv->FindClass.
-	// Fusion uses CRunExtension_Name consistently, so we always expect that on Java side.
-	const char * const classNameCRun = "Extensions/CRun" PROJECT_TARGET_NAME_UNDERSCORES;
-	LOGV("Looking for Java class \"%s\"... [1/2]\n", classNameCRun);
-
-	// DE_JNIEnv * does extra FindClass checks, like formatting, but that relies on DarkEdif::MainThreadID already set
-	DarkEdif::MainThreadID = std::this_thread::get_id();
-	jclass clazz = ((JNIEnv *)threadEnv)->FindClass(classNameCRun);
-	if (!clazz)
-	{
-		// If not found, there is always an exception, e.g. ClassNotFoundException,
-		// but as it's initial init and vital that we always log error, we'll check
-		const std::string excStr = threadEnv->ExceptionCheck() ? GetJavaExceptionStr() : "(none)"s;
-		LOGE("Couldn't find Java class \"%s\". Exception: %s\n", classNameCRun, excStr.c_str());
-		return JNI_LoadError("Native init of " PROJECT_NAME " SO failed: couldn't find Java class "
-			"CRun" PROJECT_TARGET_NAME_UNDERSCORES " in Extensions package.");
+	JavaVMAttachArgs args;
+	args.version = JNI_VERSION_1_6; // choose your JNI version
+	args.name = PROJECT_NAME ", JNI_Load"; // you might want to give the java thread a name
+	args.group = NULL; // you might want to assign the java thread to a ThreadGroup
+	if ((error = vm->AttachCurrentThread(&mainThreadJNIEnv, NULL)) != JNI_OK) {
+		LOGF("AttachCurrentThread failed with error %d.\n", error);
+		return -1;
 	}
 
-	LOGV("Found ext's Java class \"%s\".\n", classNameCRun);
+	// Get jclass with mainThreadJNIEnv->FindClass.
+	// Register methods with mainThreadJNIEnv->RegisterNatives.
+	const std::string classNameCRun("Extensions/" "CRun" PROJECT_TARGET_NAME_UNDERSCORES);
+	const std::string className("Extensions/" PROJECT_TARGET_NAME_UNDERSCORES);
+	LOGV("Looking for class %s... [1/2]\n", classNameCRun.c_str());
+	jclass clazz = mainThreadJNIEnv->FindClass(classNameCRun.c_str());
+	if (clazz == NULL) {
+		LOGV("Couldn't find %s, now looking for %s... [2/2]\n", classNameCRun.c_str(), className.c_str());
+		if (mainThreadJNIEnv->ExceptionCheck()) {
+			mainThreadJNIEnv->ExceptionClear();
+			LOGV("EXCEPTION [1] %d\n", 0);
+		}
+		clazz = mainThreadJNIEnv->FindClass(className.c_str());
+		if (clazz == NULL)
+		{
+			if (mainThreadJNIEnv->ExceptionCheck()) {
+				mainThreadJNIEnv->ExceptionClear();
+				LOGV("EXCEPTION [2] %d\n", 0);
+			}
+			LOGF("Couldn't find class %s. Aborting load of extension.\n", className.c_str());
+			return JNI_VERSION_1_6;
+		}
+		LOGV("Found %s. [2/2]\n", className.c_str());
+	}
+	else
+		LOGV("Found %s. [1/2]\n", classNameCRun.c_str());
 
-	// Register the C methods of native-marked Java functions threadEnv->RegisterNatives.
-	// To distinguish between Java side and C/C++ side, the Java side has a "darkedif_" prefix.
 #define method(a,b) { "darkedif_" #a, b, (void *)&a }
 	static JNINativeMethod methods[] = {
 		method(getNumberOfConditions, "(J)I"),
@@ -760,43 +905,46 @@ ProjectFunc jint JNICALL JNI_OnLoad(JavaVM * vm, [[maybe_unused]] void * reserve
 		EXTRAFUNCS
 	};
 
-	LOGV("Registering %zu native functions for %s class...\n", std::size(methods), classNameCRun);
-	if (threadEnv->RegisterNatives(clazz, methods, (jint)std::size(methods)) != JNI_OK) {
+	LOGV("Registering natives for %s...\n", PROJECT_NAME);
+	if (mainThreadJNIEnv->RegisterNatives(clazz, methods, sizeof(methods) / sizeof(methods[0])) < 0) {
+		threadEnv = mainThreadJNIEnv;
 		const std::string excStr = GetJavaExceptionStr();
-		LOGE("Failed to register natives for ext %s; error %s.\n", PROJECT_NAME, excStr.c_str());
-		return JNI_LoadError("Native init of " PROJECT_NAME " SO failed: RegisterNatives failed.");
+		LOGF("Failed to register natives for ext %s; error %s.\n", PROJECT_NAME, excStr.c_str());
 	}
-	threadEnv->DeleteLocalRef(clazz);
-	LOGV("Registered natives for ext %s, class %s successfully.\n", PROJECT_NAME, classNameCRun);
+	else
+		LOGV("Registered natives for ext %s successfully.\n", PROJECT_NAME);
+	mainThreadJNIEnv->DeleteLocalRef(clazz);
 
-	// First init, we shouldn't have Edif::SDK set yet
-	assert(!Edif::SDK);
+	threadEnv = mainThreadJNIEnv;
 
-	LOGV("The SDK is being initialized.\n");
-	if (Edif::Init(nullptr, false) != 0)
-		return JNI_LoadError("Native init of " PROJECT_NAME " SO failed: Edif::Init() had an error.");
+#ifdef _DEBUG
+	if (!didSignals)
+		prepareSignals();
+#endif
+
+	mv * mV = NULL;
+	if (!Edif::SDK) {
+		LOGV("The SDK is being initialized.\n");
+		Edif::Init(mV, false);
+	}
 
 	return JNI_VERSION_1_6;
 }
-
-#ifdef DARKEDIF_SIGNAL_HANDLERS
-namespace DarkEdif::Android { void RemoveSignalHandlers(); }
-#endif // DARKEDIF_SIGNAL_HANDLERS
-
-// Rarely called by Java side; app normally terminates before it does.
-// If it runs, it may not run on main thread.
-// Even app's Java onDestroy may not be called; only onPause is guaranteed, so cleanup/save state should happen there.
-ProjectFunc void JNICALL JNI_OnUnload([[maybe_unused]] JavaVM * vm, [[maybe_unused]] void * reserved)
+ProjectFunc void JNICALL JNI_OnUnload(JavaVM * vm, void * reserved)
 {
 	LOGV("JNI_Unload.\n");
 
-#ifdef DARKEDIF_SIGNAL_HANDLERS
-	if (threadEnv)
-		DarkEdif::Android::RemoveSignalHandlers();
-#endif // DARKEDIF_SIGNAL_HANDLERS
+#ifdef _DEBUG
+	// Reset signals
+	if (didSignals)
+	{
+		for (int i = 0; i < std::size(signalCatches); ++i)
+			signal(signalCatches[i].signalNum, SIG_DFL);
+	}
+#endif
 }
 
-#elif defined(__APPLE__)
+#else // iOS
 #include "Extension.hpp"
 #include "MMF2Lib/CTexture.h"
 #include "MMF2Lib/CImage.h"
@@ -868,9 +1016,7 @@ Extension* RunObject::GetExtension()
 	return (Extension *)DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, getCPtr)((CExtension *)this);
 }
 
-#else
-	#error Unexpected platform
-#endif
+#endif // Apple
 
 
 #if DARKEDIF_DISPLAY_TYPE > DARKEDIF_DISPLAY_ANIMATIONS

@@ -1,5 +1,5 @@
 /*
-	This Lacewing Blue Client Fusion extension HTML5 port is copyright © 2026 by Darkwire Software.
+	This Lacewing Blue Client Fusion extension HTML5 port is copyright © 2025 by Darkwire Software.
 	Any redistribution is expressly prohibited outside of the official channels.
 	It is expressly forbidden to acquire these files from GitHub for free for personal or commercial use;
 	in other words, if there is a fee to acquire or use this port, any developers must pay for it and only
@@ -139,7 +139,7 @@ globalThis['darkEdif'] = (globalThis['darkEdif'] && globalThis['darkEdif'].sdkVe
 		this.numProps = headerDV.getUint16(4 + 4 + 4, true); // Skip past hash and hashTypes
 		this.sizeBytes = headerDV.getUint32(4 + 4 + 4 + 4, true); // skip past numProps and pad
 
-		let editData = edPtrFile.readBuffer(this.sizeBytes - ext.ho.privateData - header.byteLength);
+		let editData = edPtrFile.readBuffer(this.sizeBytes - header.byteLength);
 		this.chkboxes = editData.slice(0, Math.ceil(this.numProps / 8));
 		let that = this;
 		let GetPropertyIndex = function(chkIDOrName) {
@@ -1389,12 +1389,6 @@ function CRunBluewing_Client() {
 		}
 		this.CreateError("Setting local port is not available in HTML5.");
 	};
-	this.Action_RunNetworkScan = function (port, timeout) {
-		if (port < 1 || port > 0xFFFF) {
-			return this.CreateError("Invalid port passed to RunNetworkScan, expecting 1 through 65535, got " + port + ".");
-		}
-		this.CreateError("Running network scan is not available in HTML5 due to browser security restrictions.");
-	};
 
 	// ======================================================================================================
 	// Conditions
@@ -2052,18 +2046,6 @@ function CRunBluewing_Client() {
 		this.CreateError("\"Convert to UTF-8 and test allowlist\" expression is not available in HTML5 port.");
 		return "(not available in HTML5)";
 	};
-	this.Expression_NetScan_ServerIP = function () {
-		this.CreateError("Running network scan is not available in HTML5 port.");
-		return "(not available in HTML5)";
-	};
-	this.Expression_NetScan_ServerVersion = function () {
-		this.CreateError("Running network scan is not available in HTML5 port.");
-		return "(not available in HTML5)";
-	};
-	this.Expression_NetScan_ServerWelcomeMessage = function () {
-		this.CreateError("Running network scan is not available in HTML5 port.");
-		return "(not available in HTML5)";
-	};
 	// =============================
 	// Macros
 	// =============================
@@ -2391,8 +2373,7 @@ function CRunBluewing_Client() {
 	/* 74 */ this.Action_ResizeBinaryToSend,
 	// Blue-only actions
 	/* 75 */ this.Action_SetDestroySetting,
-	/* 76 */ this.Action_SetLocalPortForHolePunch,
-	/* 77 */ this.Action_RunNetworkScan,
+	/* 76 */ this.Action_SetLocalPortForHolePunch
 	];
 	this.$conditionFuncs = [
 	/* 0 */ this.Condition_MandatoryTriggeredEvent, /* OnError */
@@ -2471,9 +2452,7 @@ function CRunBluewing_Client() {
 	// Added Blue-only conditions
 	/* 73 */ this.Condition_IsJoinedToChannel,
 	/* 74 */ this.Condition_IsPeerOnChannel_Name,
-	/* 75 */ this.Condition_IsPeerOnChannel_ID,
-	/* 76 */ this.Condition_AlwaysTrue, /* On netscan server reply */
-	/* 77 */ this.Condition_AlwaysTrue, /* On netscan search done */
+	/* 75 */ this.Condition_IsPeerOnChannel_ID
 
 	// update getNumOfConditions function if you edit this!!!!
 	];
@@ -2539,10 +2518,7 @@ function CRunBluewing_Client() {
 	/* 57 */ this.Expression_ConvToUTF8_GetCompleteCodePointCount,
 	/* 58 */ this.Expression_ConvToUTF8_GetVisibleCharCount,
 	/* 59 */ this.Expression_ConvToUTF8_GetByteCount,
-	/* 60 */ this.Expression_ConvToUTF8_TestAllowList,
-	/* 61 */ this.Expression_NetScan_ServerIP,
-	/* 62 */ this.Expression_NetScan_ServerVersion,
-	/* 63 */ this.Expression_NetScan_ServerWelcomeMessage,
+	/* 60 */ this.Expression_ConvToUTF8_TestAllowList
 	];
 }
 //
@@ -2557,7 +2533,7 @@ CRunBluewing_Client.prototype = CServices.extend(new CRunExtension(), {
 	getNumberOfConditions: function() {
 		/// <summary> Returns the number of conditions </summary>
 		/// <returns type="Number" isInteger="true"> Warning, if this number is not correct, the application _will_ crash</returns>
-		return 78; // $conditionFuncs not available yet
+		return 76; // $conditionFuncs not available yet
 	},
 
 	createRunObject: function(file, cob, version) {

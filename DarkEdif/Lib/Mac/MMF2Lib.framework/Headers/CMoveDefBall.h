@@ -17,8 +17,6 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 * IN THE SOFTWARE.
 */
-#pragma once
-
 //----------------------------------------------------------------------------------
 //
 // CMOVEDEFBALL : donnees du mouvement ball
@@ -41,5 +39,3 @@
 -(void)load:(CFile*)file withLength:(int)length;
 
 @end
-
-#import "CFile.h"

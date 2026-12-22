@@ -1,4 +1,3 @@
-#define DARKEDIF_INTERNAL_INCLUDE
 #include "DarkEdif.hpp" // Should include SurfaceMultiPlat.hpp
 #include "Extension.hpp"
 #ifdef _WIN32
@@ -20,6 +19,7 @@
 		global<jobject> DarkEdif::Surface::renderer;
 		bool DarkEdif::Surface::isOpenGL2Or3;
 		DarkEdif::Surface::renderScaledRotImageFuncType DarkEdif::Surface::renderScaledRotImageFunc;
+		extern thread_local JNIEnv* threadEnv;
 		// Skip past Java with direct C calls
 		// ESxRenderer does OpenGL 2 and 3, not 1: see SurfaceView.setRenderer()
 		extern "C" void Java_OpenGL_ESxRenderer_renderScaledRotatedImage(JNIEnv * env, jobject renderer,
@@ -38,25 +38,18 @@
 			int hotSpotX, int hotspotY,
 			int x, int y, int w, int h,
 			int shaderIndex, int inkEffect, int inkEffectParam);
-	#elif defined(__APPLE__)
+	#else // apple
 		#ifndef __INTELLISENSE__
-			#import <MMF2Lib/CBitmap.h>
-			#import <MMF2Lib/CImage.h>
-			#import <MMF2Lib/CRenderToTexture.h>
-			#import <MMF2Lib/CRenderer.h>
+			#import "MMF2Lib/CBitmap.h"
+			#import "MMF2Lib/CImage.h"
+			#import "MMF2Lib/CRenderToTexture.h"
+			#import "MMF2Lib/CRenderer.h"
 		#else // IntelliSense
 			class CImage {};
 			class CBitmap {};
 			class CRenderToTexture {};
 		#endif // not IntelliSense
-		// Hide voluminous iOS/Mac warnings from "not implemented"
-		#if DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_NONE
-			#pragma clang diagnostic push
-			#pragma clang diagnostic ignored "-Wunreachable-code"
-		#endif
-	#else
-		#error Unexpected platform
-	#endif
+	#endif // iOS/Mac
 #endif // not Windows
 
 DarkEdif::Rect::Rect(const std::int32_t right, const std::int32_t bottom) :
@@ -358,7 +351,7 @@ DarkEdif::SurfaceFill DarkEdif::SurfaceFill::Mosaic(Surface* surf, Rect rect)
 
 #ifdef _WIN32
 static DarkEdif::Surface* mainWindow = nullptr;
-static FusionD3DSurfDriverInfo drivInfo = {};
+static D3DSURFINFO drivInfo = {};
 #endif
 
 
@@ -493,7 +486,7 @@ bool DarkEdif::Surface::Windows_LoadImageFromHINSTANCE(const HINSTANCE hInst, co
 static bool FindFilter(CImageFilterMgr* pImgMgr, DWORD& filter, const std::tstring& fileName,
 	DarkEdif::Surface::ImageFileFormat fmt)
 {
-	std::string ext;
+	std::tstring ext;
 	if (fmt == DarkEdif::Surface::ImageFileFormat::Unset)
 	{
 		fmt = FileExtensionToImageFormat(fileName);
@@ -503,29 +496,50 @@ static bool FindFilter(CImageFilterMgr* pImgMgr, DWORD& filter, const std::tstri
 
 	// Get filter by extension
 	if (fmt == DarkEdif::Surface::ImageFileFormat::PNG)
-		ext = "png"sv;
+		ext = _T("png"sv);
 	else if (fmt == DarkEdif::Surface::ImageFileFormat::BMP)
-		ext = "bmp"sv;
+		ext = _T("bmp"sv);
 	else if (fmt == DarkEdif::Surface::ImageFileFormat::GIF)
-		ext = "gif"sv;
+		ext = _T("gif"sv);
 	else if (fmt == DarkEdif::Surface::ImageFileFormat::TGA)
-		ext = "tga"sv;
+		ext = _T("tga"sv);
 	else if (fmt == DarkEdif::Surface::ImageFileFormat::JPEG)
-		ext = "jpg"sv;
+		ext = _T("jpg"sv);
 	else
 		LOGF(_T("Invalid format ID %d passed to Surface::FindFilter.\n"), (int)fmt);
 
 	// It should be a real image ext, but did the user not include the image filter?
 	filter = 0;
 
+#if defined(_WIN32) && !defined(_UNICODE)
+	if (!mvIsUnicodeVersion(Edif::SDK->mV))
+	{
+		CImageFilterMgrANSI20* pImgMgrEvil20 = (CImageFilterMgrANSI20*)Edif::SDK->mV->ImgFilterMgr;
+		for (int i = 0; i < pImgMgrEvil20->GetFilterCount(); ++i)
+		{
+			const TCHAR** exts = pImgMgrEvil20->GetFilterExts(i);
+			if (exts == 0)
+				break; // at end
+			for (int j = 0; exts[j]; ++j)
+			{
+				if (!_tcsicmp(exts[j], ext.c_str()))
+				{
+					filter = pImgMgrEvil20->GetFilterID(i);
+					return true;
+				}
+			}
+		}
+	}
+	else
+#endif
 	for (int i = 0; i < pImgMgr->GetFilterCount(); ++i)
 	{
-		const char ** exts = pImgMgr->GetFilterExtsA(i);
+		const TCHAR** exts = pImgMgr->GetFilterExts(i);
 		if (exts == 0)
 			break; // at end
 		for (int j = 0; exts[j]; ++j)
 		{
-			if (DarkEdif::SVICompare(ext, exts[j]))
+			if (!_tcsicmp(exts[j], ext.c_str()))
 			{
 				filter = pImgMgr->GetFilterID(i);
 				return true;
@@ -627,7 +641,7 @@ bool DarkEdif::Surface::InternalImageSave(void* userPtr,
 
 #ifdef _WIN32
 	DWORD filter;
-	if (!FindFilter(Edif::SDK->mV->mvImgFilterMgr, filter, _T(""s), fmt)) {
+	if (!FindFilter(Edif::SDK->mV->ImgFilterMgr, filter, _T(""s), fmt)) {
 		return LOGE(_T("%sFailed to save image to %s %p with format %d; image filter not included in app.\n"),
 			debugID, WrittenToDesc(userPtr).c_str(), format), false;
 	}
@@ -797,8 +811,8 @@ bool DarkEdif::Surface::SaveImageToFilePath(const std::tstring& file, ImageFileF
 
 #ifdef _WIN32
 	DWORD filter = -1;
-	const auto pImgMgr = Edif::SDK->mV->mvImgFilterMgr;
-	if (!FindFilter(Edif::SDK->mV->mvImgFilterMgr, filter, file, fmt)) {
+	const auto pImgMgr = Edif::SDK->mV->ImgFilterMgr;
+	if (!FindFilter(Edif::SDK->mV->ImgFilterMgr, filter, file, fmt)) {
 		LOGE(_T("%sFailed to save image to file \"%s\" with format %d; image filter %s.\n"),
 			debugID, file.c_str(), (int)fmt,
 			filter == -1 ? _T("not recognised from file format") : _T("not included in app"));
@@ -837,9 +851,10 @@ bool DarkEdif::Surface::SaveImageToFilePath(const std::tstring& file, ImageFileF
 				surf->GetPitch(), (LPLOGPALETTE)surf->GetPalette(),
 				(LPBYTE)*buffAlphaHolder, surf->GetAlphaPitch());
 		}
-		else 
+		else
 		{
 			auto buffHolder = (fake ? &*fake : this)->GetPixelBytes();
+			auto name = pFilter->GetFilterNameW();
 			ifErr = pFilter->Save((UShortTCHAR*)file.c_str(),
 				(LPBYTE)*buffHolder, surf->GetWidth(), surf->GetHeight(), depth,
 				(fake ? &*fake : this)->surf->GetPitch(), (LPLOGPALETTE)surf->GetPalette());
@@ -944,7 +959,7 @@ DarkEdif::Surface::ImageFileFormat DarkEdif::Surface::InternalImageLoad(void* us
 	ImageFileFormat fmt = ImageFileFormat::Unset;
 
 #ifdef _WIN32
-	CImageFilterMgr* pImgMgr = Edif::SDK->mV->mvImgFilterMgr;
+	CImageFilterMgr* pImgMgr = Edif::SDK->mV->ImgFilterMgr;
 	DWORD filter;
 
 	// Note this will replace transparent color and alpha channel
@@ -1059,7 +1074,7 @@ DarkEdif::Surface::Surface(RunHeader * rhPtr, cSurface* surf, bool isFrameSurfac
 	else
 		LOGI(_T("%sCreated surface, describing as: \"%s\".\n"), debugID, Describe().c_str());
 }
-extern "C" FusionAPIImport void* FusionAPI ModifSpriteEffect(void* ptrWin, CSprite * ptSpr, DWORD effect, LPARAM effectParam) EXDEF;
+extern "C" FusionAPIImport void* FusionAPI ModifSpriteEffect(void* ptrWin, Sprite * ptSpr, DWORD effect, LPARAM effectParam);
 #endif
 std::size_t DarkEdif::Surface::Internal_CreateMask(void* mask, const std::uint32_t flags)
 {
@@ -1067,15 +1082,13 @@ std::size_t DarkEdif::Surface::Internal_CreateMask(void* mask, const std::uint32
 	return surf->CreateMask((sMask *)mask, flags);
 #else
 	LOGF(_T("%sCannot create mask; not implemented on this platform.\n"), debugID);
-	return SIZE_MAX;
+	return SIZE_T_MAX;
 #endif
 }
 
 DarkEdif::CollisionMask * DarkEdif::Surface::GetCollisionMask(const std::uint32_t flags)
 {
-#ifndef SCMF_PLATFORM
 	static constexpr int SCMF_PLATFORM = 1;
-#endif
 
 	if ((flags & SCMF_PLATFORM) != flags)
 		LOGE(_T("Unexpected flags supplied: expected 0 or 1, got %u.\n"), flags);
@@ -1142,13 +1155,13 @@ void DarkEdif::Surface::WasAltered(Rect* zone /* = nullptr */)
 	// Software display mode does not redraw on screen automatically.
 	if (ext->Runtime.GetAppDisplayMode() < SurfaceDriver::Direct3D8)
 	{
-	//	WinAddZone(Edif::SDK->mV->mvIdEditWin, (RECT*)zone);
-	//	WinAddZone(Edif::SDK->mV->mvIdEditWin, &ext->rdPtr->rHo.Rect);
+	//	WinAddZone(Edif::SDK->mV->IdEditWin, (RECT*)zone);
+	//	WinAddZone(Edif::SDK->mV->IdEditWin, &ext->rdPtr->rHo.Rect);
 	}
 #endif
 #if DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_SIMPLE
 
-	//WinAddZone(Edif::SDK->mV->mvIdEditWin, &ext->rdPtr->rHo.Rect);
+	//WinAddZone(Edif::SDK->mV->IdEditWin, &ext->rdPtr->rHo.Rect);
 	//ext->Runtime.Redisplay();
 
 	// if roc exists, update it
@@ -1159,7 +1172,7 @@ void DarkEdif::Surface::WasAltered(Rect* zone /* = nullptr */)
 		auto pSp = ext->rdPtr->get_ros();
 		if (pSp)
 		{
-		//	ModifSpriteEffect(Edif::SDK->mV->mvIdEditWin, ext->rdPtr->roc.rcSprite, (DWORD)pSp->Effect, pSp->EffectParam);
+		//	ModifSpriteEffect(Edif::SDK->mV->IdEditWin, ext->rdPtr->roc.rcSprite, (DWORD)pSp->Effect, pSp->EffectParam);
 		}
 		//	MsgBox::Info(_T("!!!"), _T("got rcSprite"));
 		//ext->Runtime.Rehandle();
@@ -1188,7 +1201,7 @@ void DarkEdif::Surface::Internal_WinZoneHack()
 	// Software display mode does not redraw on screen automatically.
 	if (ext->Runtime.GetAppDisplayMode() < SurfaceDriver::Direct3D8)
 	{
-		WinAddZone(Edif::SDK->mV->mvIdEditWin, &ext->rdPtr->rHo.hoRect);
+		WinAddZone(Edif::SDK->mV->IdEditWin, &ext->rdPtr->rHo.hoRect);
 #if 0
 		// If scroll dependent, account for scroll offset in WindowX/Y
 		const bool scrollDependent = (ext->rdPtr->rHo.hoOEFlags & OEFLAGS::SCROLLING_INDEPENDENT) == OEFLAGS::NONE;
@@ -1198,9 +1211,9 @@ void DarkEdif::Surface::Internal_WinZoneHack()
 				ext->rdPtr->rHo.hoY - (scrollDependent ? ext->rhPtr->rhWindowY : 0) - ext->rdPtr->rHo.hoImgYSpot, true),
 			GetSize(), true);
 
-		WinAddZone(Edif::SDK->mV->mvIdEditWin, (RECT*)&curZone);
+		WinAddZone(Edif::SDK->mV->IdEditWin, (RECT*)&curZone);
 		//if (lastZone)
-		//	WinAddZone(Edif::SDK->mV->mvIdEditWin, (RECT*)lastZone.get());
+		//	WinAddZone(Edif::SDK->mV->IdEditWin, (RECT*)lastZone.get());
 		//lastZone = std::make_unique<Rect>(curZone);
 #endif
 	}
@@ -1301,7 +1314,7 @@ void DarkEdif::Surface::BlitToFrameWithExtEffects(Point pt /* = Point {}*/)
 	if (ext->Runtime.GetAppDisplayMode() < SurfaceDriver::Direct3D8)
 	{
 		Rect localZone(pt, srcSize);
-		WinAddZone(Edif::SDK->mV->mvIdEditWin, (RECT*)&localZone);
+		WinAddZone(Edif::SDK->mV->IdEditWin, (RECT*)&localZone);
 		//ext->rdPtr->roc.rcChanged = true;
 	}
 	// If not a HWA-supporting ext SDK, or display mode is non-HWA:
@@ -1453,7 +1466,7 @@ DarkEdif::Surface DarkEdif::Surface::CreateFromFrameEditorWindow()
 #if EditorBuild
 	if (DarkEdif::RunMode == DarkEdif::MFXRunMode::Editor)
 	{
-		cSurface* newSurf = WinGetSurface((int)Edif::SDK->mV->mvIdEditWin);
+		cSurface* newSurf = WinGetSurface((int)Edif::SDK->mV->IdEditWin);
 		if (!newSurf || !newSurf->IsValid())
 			LOGF(_T("Cannot create Surface from main window, unknown error.\n")); // noreturn, save me
 		return Surface(nullptr, newSurf, true);
@@ -1468,7 +1481,7 @@ DarkEdif::Surface& DarkEdif::Surface::CreateFromMainWindow(RunHeader* rhPtr)
 #ifdef _WIN32
 	if (!mainWindow)
 	{
-		cSurface* newSurf = WinGetSurface((int)Edif::SDK->mV->mvIdEditWin);
+		cSurface* newSurf = WinGetSurface((int)Edif::SDK->mV->IdEditWin);
 		if (!newSurf || !newSurf->IsValid())
 			LOGF(_T("Cannot create Surface from main window, unknown error.\n")); // noreturn, save me
 		mainWindow = new Surface(rhPtr, newSurf, true);
@@ -1478,11 +1491,11 @@ DarkEdif::Surface& DarkEdif::Surface::CreateFromMainWindow(RunHeader* rhPtr)
 		if (driv >= SurfaceDriver::DIB && driv < SurfaceDriver::Direct3D9)
 		{
 			// Set this so it's not still 0
-			drivInfo.surfInfoSize = -1;
-			drivInfo.D3DVersion = 1 + (int)driv;
+			drivInfo.m_lSize = -1;
+			drivInfo.m_nD3DVersion = 1 + (int)driv;
 			// This is mostly limited by RAM, but Windows standard display is very slow,
 			// so we'll set a smaller limit of 4096 for sanity.
-			drivInfo.MaxTextureWidth = drivInfo.MaxTextureHeight = 4096;
+			drivInfo.m_dwMaxTextureWidth = drivInfo.m_dwMaxTextureHeight = 4096;
 		}
 		// Note D3D9 enum value is before D3D8
 		else if (driv >= SurfaceDriver::Direct3D9)
@@ -1490,17 +1503,17 @@ DarkEdif::Surface& DarkEdif::Surface::CreateFromMainWindow(RunHeader* rhPtr)
 			DWORD size = newSurf->GetDriverInfo(NULL);
 			if (size > sizeof(drivInfo))
 				LOGF(_T("Unexpected driver info size %u.\n"), size);
-			drivInfo.surfInfoSize = size;
+			drivInfo.m_lSize = size;
 			// DDHAL_GETDRIVERINFODATA
 			newSurf->GetDriverInfo(&drivInfo);
-			LOGI(_T("Got Direct3D driver info: size %u (expected %u). D3D version %i. Context/tech ptr: 0x%p. ")
+			LOGI(_T("Got Direct3D driver info: size %u (expected %u). D3D version %i. Context ptr: 0x%p. ")
 				"Device ptr: 0x%p. Texture ptr: 0x%p. Pixel Shader version: %i. Vertex Shader version: %i. "
 				"Max Texture Width: %i. Max Texture Height: %i. Render Target Texture: 0x%p. Render Target View: 0x%p. "
 				"Render Target Context: 0x%p.\n",
-				drivInfo.surfInfoSize, size, drivInfo.D3DVersion, drivInfo.D3DContextOrTech,
-				drivInfo.D3DDevice, drivInfo.D3DTexture, drivInfo.PixelShaderVersion, drivInfo.VertexShaderVersion,
-				drivInfo.MaxTextureWidth, drivInfo.MaxTextureHeight, drivInfo.ppD3D11RenderTargetTexture, drivInfo.ppD3D11RenderTargetView,
-				drivInfo.txtContext
+				drivInfo.m_lSize, size, drivInfo.m_nD3DVersion, drivInfo.m_pD3DContext,
+				drivInfo.m_pD3DDevice, drivInfo.m_ppD3DTexture, drivInfo.m_dwPixelShaderVersion, drivInfo.m_dwVertexShaderVersion,
+				drivInfo.m_dwMaxTextureWidth, drivInfo.m_dwMaxTextureHeight, drivInfo.m_ppD3D11RenderTargetTexture, drivInfo.m_ppD3D11RenderTargetView,
+				drivInfo.m_txtContext
 			);
 		}
 		else
@@ -1509,8 +1522,7 @@ DarkEdif::Surface& DarkEdif::Surface::CreateFromMainWindow(RunHeader* rhPtr)
 	return *mainWindow;
 #else
 	LOGF(_T("Not implemented on this platform\n"));
-	Surface * const fake = new Surface(rhPtr, false, false, 0, 0, false);
-	return *fake;
+	return Surface(rhPtr, false, false, 0, 0, false);
 #endif
 }
 std::unique_ptr<DarkEdif::Surface> DarkEdif::Surface::CreateFromFilePath(Extension * ext,
@@ -1585,7 +1597,7 @@ DarkEdif::Surface::Surface(RunHeader* const rhPtr, bool needBitmapFuncs, bool ne
 	else
 	{
 		st = SurfaceType::HWA_ManagedTexture;
-		cSurface* main = WinGetSurface((int)Edif::SDK->mV->mvIdEditWin);
+		cSurface* main = WinGetSurface((int)Edif::SDK->mV->IdEditWin);
 		sd = (SurfaceDriver)main->GetDriver();
 
 		// Although Fusion doesn't use the alpha of 32-bit ARGB surfaces,
@@ -1595,20 +1607,20 @@ DarkEdif::Surface::Surface(RunHeader* const rhPtr, bool needBitmapFuncs, bool ne
 		// Note D3D9 enum value is before D3D8
 		if (sd >= SurfaceDriver::Direct3D9)
 			depth = 32;
-		// Standard display mode (+ DirectDraw?) does not do HWA textures
+		// Standard display mode, DirectDraw, does not do HWA textures
 		else if (sd == SurfaceDriver::DIB)
 			st = SurfaceType::Memory;
 
 		// If set, check texture size, if not, warn we can't
-		if (!drivInfo.MaxTextureWidth)
+		if (!drivInfo.m_dwMaxTextureWidth)
 		{
 			LOGW(_T("Warning: Creating a HWA surface of size %s. Unsure what max D3D texture size is.\n"),
 				Size { (int)width, (int)height }.str().c_str());
 		}
-		else if (width > (std::size_t)drivInfo.MaxTextureWidth || height > (std::size_t)drivInfo.MaxTextureHeight)
+		else if (width > (std::size_t)drivInfo.m_dwMaxTextureWidth || height > (std::size_t)drivInfo.m_dwMaxTextureHeight)
 		{
 			LOGF(_T("Creating a surface too large. Your GPU is limited to %s, attempting to allocate %s. Lower the graphics quality.\n"),
-				Size { drivInfo.MaxTextureWidth, drivInfo.MaxTextureHeight }.str().c_str(), Size { (int)width, (int)height }.str().c_str());
+				Size { drivInfo.m_dwMaxTextureWidth, drivInfo.m_dwMaxTextureHeight }.str().c_str(), Size { (int)width, (int)height }.str().c_str());
 		}
 	}
 
@@ -1701,7 +1713,7 @@ DarkEdif::Surface::Surface(RunHeader* const rhPtr, bool needBitmapFuncs, bool ne
 	format = PixelFormat::ABGR;
 	hasGeometryCapacity = needBitmapFuncs;
 	hasTextCapacity = needTextFuncs;
-#elif defined(__APPLE__)
+#else // apple
 	//img = [CImage alloc];
 	//[img initWithWidth: (int)width andHeight : (int)height] ;
 
@@ -1722,8 +1734,6 @@ DarkEdif::Surface::Surface(RunHeader* const rhPtr, bool needBitmapFuncs, bool ne
 		format = PixelFormat::ABGR;
 	else
 		format = PixelFormat::BGR;
-#else
-	#error Unexpected platform
 #endif
 
 	LOGI(_T("%sCreated a surface, describing as \"%s\".\n"), debugID, Describe().c_str());
@@ -1839,10 +1849,8 @@ std::tstring DarkEdif::Surface::Describe() const {
 	result << _T("cSurface 0x"sv) << (void*)surf;
 #elif defined(__ANDROID__)
 	result << _T("Java BMP ref 0x"sv) << (void *)textSurface.ref;
-#elif defined(__APPLE__)
+#else // apple
 	result << _T("CBitmap 0x"sv) << (void*)bmp; // << _T(", CImage 0x") << (void*)img;
-#else
-	#error Unexpected platform
 #endif
 	result << _T(". Image ("sv) << GetSize()
 		<< _T("), "sv) << std::dec << sizeBytes << _T(" bytes, "sv);
@@ -1865,14 +1873,12 @@ std::tstring DarkEdif::Surface::Describe() const {
 std::size_t DarkEdif::Surface::GetWidth() const {
 #ifdef _WIN32
 	return (std::size_t)surf->GetWidth();
-#elif defined(__ANDROID__)
+#elif defined (__ANDROID__)
 	const jint width = threadEnv->CallIntMethod(bmp, bitmapGetWidthMethod);
 	JNIExceptionCheck();
 	return width;
-#elif defined(__APPLE__)
+#else // apple
 	return bmp->width;
-#else
-	#error Unexpected platform
 #endif
 }
 std::size_t DarkEdif::Surface::GetHeight() const {
@@ -1882,10 +1888,8 @@ std::size_t DarkEdif::Surface::GetHeight() const {
 	const jint height = threadEnv->CallIntMethod(bmp, bitmapGetHeightMethod);
 	JNIExceptionCheck();
 	return height;
-#elif defined(__APPLE__)
+#else // apple
 	return bmp->height;
-#else
-	#error Unexpected platform
 #endif
 }
 std::size_t DarkEdif::Surface::GetDepth() const {
@@ -2026,11 +2030,9 @@ DarkEdif::Surface::~Surface()
 	surf = nullptr;
 #elif defined(__ANDROID__)
 	// Should auto-free the global refs and delete the object by GC
-#elif defined(__APPLE__)
+#else
 	[bmp release];
 	bmp = nullptr;
-#else
-	#error Unexpected platform
 #endif
 }
 bool DarkEdif::Surface::CopySection(Rect srcRect, Surface& dest, Rect destRect,
@@ -2294,11 +2296,9 @@ bool DarkEdif::Surface::FillImageWith(const SurfaceFill& sf)
 		// Overwrites alpha as well
 		threadEnv->CallVoidMethod(bmp, bitmapEraseMethod, sf.solid.color);
 		JNIExceptionCheck();
-#elif defined(__APPLE__)
+#else // apple
 		// TODO: Alpha?
 		[bmp fillWithColor: sf.solid.color];
-#else
-	#error Unexpected platform
 #endif
 		WasAltered();
 		return true;
@@ -2627,7 +2627,3 @@ std::uint32_t DarkEdif::Surface::GetTransparentColor() const
 	return 0;
 #endif
 }
-
-#if defined(__APPLE__) && DARKEDIF_DISPLAY_TYPE == DARKEDIF_DISPLAY_NONE
-#pragma clang diagnostic pop
-#endif

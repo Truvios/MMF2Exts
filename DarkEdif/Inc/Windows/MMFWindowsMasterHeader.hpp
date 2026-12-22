@@ -1,3 +1,5 @@
+///
+
 #pragma once
 #ifndef _WIN32
 #error Included the wrong header for this OS.
@@ -47,7 +49,6 @@ namespace DarkEdif {
 	class ObjectSelection;
 	struct FontInfoMultiPlat;
 	class Surface;
-	void LateInit(Extension* ext);
 }
 namespace Edif {
 	class Runtime;
@@ -121,8 +122,6 @@ enum class CallFunctionIDs : int {
 	GETNEXTITEM,			// Get next item - not yet implemented
 	GETNINSTANCES,			// Get number of item instances - not yet implemented
 	GETNEXTINSTANCE,		// Get next item instance - not yet implemented
-	// 24-28 reserved for future use
-	ISGRADLE = 29,		// Editor: Returns TRUE if the Android Gradle runtime is installed
 
 	// Editor & runtime
 	MALLOC = 100,			// Allocate memory
@@ -142,156 +141,90 @@ enum class CallFunctionIDs : int {
 	ISUNICODEAPP,			// Returns TRUE if the application being loaded is a Unicode application
 	GETAPPCODEPAGE,			// Returns the code page of the application
 	CREATEIMAGEFROMFILEW,	// Create image from file (runtime only)
-	HANDLEMODALLOOPMSG,		// Reserved
 };
 
-// @remarks Source: cnpdll.h, not used in any C++ DLL funcs
 struct Obj
 {
 	NO_DEFAULT_CTORS_OR_DTORS(Obj);
-	// Taille de l'objet: 0 = fin objets
-	std::uint32_t objSize;
-	// Taille objet precedent (0 = 1er objet)
-	std::uint32_t objPrevSize;
-	// Type d'objet (1=vide,2=appli,3=fenetre,...)
-	std::uint32_t objType;
-	// Adresse objet precedent de meme type (0 = first)
-	std::uint32_t objPrev;
-	// Adresse objet suivant de meme type (0 = last)
-	std::uint32_t objNext;
+	unsigned int	size,		// Taille de l'objet: 0 = fin objets
+					PrevSize,	// Taille objet precedent (0 = 1er objet)
+					Type,		// Type d'objet (1=vide,2=appli,3=fenetre,...)
+					Prev,		// Adresse objet precedent de meme type (0 = first)
+					Next;		// Adresse objet suivant de meme type (0 = last)
 };
 //typedef Obj *npObj;
 //typedef Obj *fpObj;
 
-// Sprite information: layer, angle, z order, etc. For Actives, mostly.
-// See related RunSprite, used for any object with OEFLAGS::SPRITES.
-// @remarks Source: cnpdll.h, Spr. Only used in C, not C++ exported DLL funcs
-//			This is the CSprite class in non-Windows. Not to be confused with CRSpr.
-struct CSprite
+// This is the CSprite class, not the CRSpr class.
+struct Sprite
 {
-	NO_DEFAULT_CTORS_OR_DTORS(CSprite);
-
-	// @remarks Only present #ifndef SPRLIST, but SPRLIST is never explained or defined
-	// in ext SDK
-	Obj				sprObj;
-
-	// Sprite flag bit
-	SpriteFlag sprFlags;
-	// Sprite plane (layer)
-	std::uint16_t sprLayer;
-	// Angle
-	std::int16_t sprAngle;
-	// Z-order value
-	std::int32_t sprZOrder;
-	// X Position
-	std::int32_t sprX;
-	// Y Position
-	std::int32_t sprY;
-	// Bounding box, top left corner X pos
-	std::int32_t sprX1;
-	// Bounding box, top left corner Y pos
-	std::int32_t sprY1;
-	// Bounding box, bottom right corner X pos
-	std::int32_t sprX2;
-	// Bounding box, bottom right corner Y pos
-	std::int32_t sprY2;
-	// New X Position
-	std::int32_t sprXnew;
-	// New Y Position
-	std::int32_t sprYnew;
-	// New bounding box, top left corner X pos
-	std::int32_t sprX1new;
-	// New bounding box, top left corner Y pos
-	std::int32_t sprY1new;
-	// New bounding box, bottom right corner X pos
-	std::int32_t sprX2new;
-	// New bounding box, bottom right corner Y pos
-	std::int32_t sprY2new;
-	// Background bounding box, top left corner X pos,
-	std::int32_t sprX1z;
-	// Background bounding box, top left corner Y pos
-	std::int32_t sprY1z;
-	// Background bounding box, bottom right corner X pos
-	std::int32_t sprX2z;
-	// Background bounding box, bottom right corner Y pos
-	std::int32_t sprY2z;
-
-	// TODO: Note: this section was commented out in earlier CF2.5 SDK.
-	// Still present in MMF2 Unicode SDK, so probably MMF2 HWA DLC -> core killed it.
-#ifndef _UNICODE
-	// MMF2: Sprite X scale. Removed in CF2.5.
-	float	sprXScale;
-	// MMF2: Sprite Y scale. Removed in CF2.5.
-	float	sprYScale;
-
+	NO_DEFAULT_CTORS_OR_DTORS(Sprite);
+	#ifndef SPRLIST
+		Obj			Obj;
+	#endif
+	unsigned int	Flags;	// Flags
+	unsigned short	Layer;	// Sprite plane (layer)
+	short			Angle;	// Angle
+	int				ZOrder,	// Z-order value
+					X,		// X Position
+					Y,		// Y Position
+					X1,		// Bounding box, top left corner X pos
+					Y1,		// Bounding box, top left corner Y pos
+					X2,		// Bounding box, bottom right corner X pos
+					Y2,		// Bounding box, bottom right corner Y pos
+					Xnew,	// New X Position
+					Ynew,	// New Y Position
+					X1new,	// New bounding box, top left corner X pos
+					Y1new,	// New bounding box, top left corner Y pos
+					X2new,	// New bounding box, bottom right corner X pos
+					Y2new,	// New bounding box, bottom right corner Y pos
+					X1z,	// Background bounding box, top left corner X pos
+					Y1z,	// Background bounding box, top left corner Y pos
+					X2z,	// Background bounding box, bottom right corner X pos
+					Y2z;	// Background bounding box, bottom right corner Y pos
+	float			XScale,
+					YScale;
 	// Temporary values for collisions
-
-	// Temporary image num for collision
-	// TODO: Is this image bank ID? texture bank ID?
-	std::int16_t sprTempImg;
-	// Temporary angle for collision
-	std::int16_t sprTempAngle;
-	// Temporary scale X for collision
-	float sprTempScaleX;
-	// Temporary scale Y for collision
-	float sprTempScaleY;
-#endif
+	unsigned short	TempImg;	// TODO: use unsigned intlater?
+	short			TempAngle;
+	float			TempScaleX,
+					TempScaleY;
 	// Image or owner-draw routine
 	union {
 		struct {
-			// Current image bank ID?
-			std::uint32_t sprImg;
-			// New image bank ID?
-			std::uint32_t sprImgNew;
+			unsigned int Img;			 // Numero d'image
+			unsigned int ImgNew;		  // Nouvelle image
 		};
-		// Ownerdraw callback routine
-		// IDrawable ref in Android
-		// Obj-C class id in iOS, Mac
-		LPARAM sprRout;
+		LPARAM Rout;			// Ownerdraw callback routine
 	};
 
-	// Ink effect; see RunSprite::rsEffect
-	BlitOperation sprEffect;
-	// Ink effect parameter e.g. blend coefficient. See RunSprite::rsEffectParam.
-	LPARAM sprEffectParam;
+	// Ink effect
+	unsigned int	Effect;			// 0 = normal, 1 = semi-transparent, > 16 = routine
+	LPARAM			EffectParam;	// parametre effet (coef transparence, etc...)
 
-	// Fill color (wipe with color mode; standard display type only?)
-	COLORREF sprBackColor;
+	// Fill color (wipe with color mode)
+	COLORREF	BackColor;
 
 	// Surfaces
-	cSurfaceImplementation * sprBackSurf;	// Background surface, if no general background surface
+	cSurfaceImplementation *	BackSurf;	// Background surface, if no general background surface
 
-	// Surface (if stretched or rotated)
-	cSurfaceImplementation * sprSf;
+	cSurfaceImplementation *	Sf;			// Surface (if stretched or rotated)
+	sMask *						ColMask;	// Collision mask (if stretched or rotated)
 
-#ifndef _UNICODE
-	// MMF2: Collision mask (if stretched or rotated)
-	// Removed in CF2.5 SDK
-	sMask * sprColMask;
+	cSurfaceImplementation*		TempSf;			// Temp surface (if stretched or rotated)
+	sMask *						TempColMask;	// Temp collision mask (if stretched or rotated)
 
-	// MMF2: Temp surface (if stretched or rotated)
-	// Removed in CF2.5 SDK
-	cSurfaceImplementation * sprTempSf;
-	// MMF2: Temp collision mask (if stretched or rotated)
-	// Removed in CF2.5 SDK
-	sMask * sprTempColMask;
-#endif // _UNICODE
-
-	// User data - may be a RunObject ptr
-	// This ptr may not be valid offset
-	LPARAM sprExtraInfo;
+	// User data
+	LPARAM		ExtraInfo;
 
 	// Colliding ites
-	// This ptr may not be valid offset
-	std::int32_t	sprCollisList[2];	// liste de ites entrant en collisions
+	int					CollisList[2];	// liste de ites entrant en collisions
 };
 
-// Maximum number of parameters in A/C/E
-// @remarks Source: evtccx.h
+// Maximum number of parameters
 #define EVI_MAXPARAMS				16
 
 // Structure de definition des conditions / actions POUR LES EXTENSIONS V1
-// @remarks Source: evtccx.h, data struct not used in exported DLL funcs
 struct infosEvents {
 	NO_DEFAULT_CTORS_OR_DTORS(infosEvents);
 	short 	code;					// Le numero de type + code event
@@ -303,7 +236,7 @@ struct infosEvents {
 //typedef	infosEvents *				PINFOEVENTS;
 
 // Event information structure
-// @remarks Source: evtccx.h, data struct not used in exported DLL funcs
+// ---------------------------
 struct eventInformations {
 	NO_DEFAULT_CTORS_OR_DTORS(eventInformations);
 	short		menu;	// Menu identifier
@@ -324,60 +257,41 @@ struct eventInformations {
 
 
 // Definitions for extensions
-// @remarks Source: cncf.h
 #define TYPE_LONG	0x0000
-// @remarks Source: cncf.h
 #define TYPE_INT	TYPE_LONG
-// @remarks Source: cncf.h
 #define TYPE_STRING	0x1
-// @remarks Source: cncf.h
-#define TYPE_FLOAT	0x2
-// @remarks Source: cncf.h
+#define TYPE_FLOAT	0x2				// Pour les extensions
 #define TYPE_DOUBLE 0x2
 
-// @remarks Originally CValue, source: cncf.h; not used in exported DLL funcs
 struct CValueMultiPlat {
 	NO_DEFAULT_CTORS_OR_DTORS(CValueMultiPlat);
-	std::uint32_t m_type;
-	std::uint32_t m_padding;
+	unsigned int m_type,
+				 m_padding;
 	union
 	{
 		std::int32_t m_long;
 		double		 m_double;
-		FusionANSIWarning TCHAR * m_pString;
+		TCHAR *		 m_pString;
 	};
 };
 
 typedef short *				LPSHORT;
 
 //class CValue;
-// Structure for SaveRect, used to save background
-// @remarks Probably only used for software display mode
-// 			Source: cnpdll.h, only used in C, not C++ exported DLL funcs
+// Structure for SaveRect
 struct saveRect {
 	NO_DEFAULT_CTORS_OR_DTORS(saveRect);
-	LPBYTE pData;
-	RECT rc;
+	unsigned char * pData;
+	RECT			rc;
 };
 //typedef saveRect* fpSaveRect;
 
-// Number of alterable values, applies to MMF2, not CF2.5
-// Used to be VALUES_NUMBEROF_ALTERABLE
-// @remarks Source: cncf.h
+// Number of values
 #define ALTERABLE_VALUES_COUNT 26
-
-// Number of alterable strings, applies to MMF2 and CF2.5, not CF2.5+
-// Used to be STRINGS_NUMBEROF_ALTERABLE
-// @remarks Source: cncf.h
 #define ALTERABLE_STRINGS_COUNT 10
 
-// @remarks Source: cncf.h
 typedef short ITEMTYPE;
-// Object info number
-// @remarks Source: cncf.h
 typedef short OINUM;
-// Handle to frame item instance?
-// @remarks Source: cncf.h
 typedef short HFII;
 // LOGFONT 16 structure for compatibility with old extensions
 /////////////////////////////////////////////////////////////
@@ -395,12 +309,12 @@ struct LOGFONTV1 {
 					ClipPrecision,
 					Quality,
 					PitchAndFamily;
-	FusionANSIWarning TCHAR	FaceName[32];
+	TCHAR			FaceName[32];
 };
 
 // Flags modifiable by the program
 enum class OEPREFS : short;
-enum class OEFLAGS : uint32_t;
+enum class OEFLAGS : unsigned int;
 
 //////////////////////////////////////////////////////////////////////////////
 
@@ -451,11 +365,7 @@ struct OCStrings
 {
 	NO_DEFAULT_CTORS_OR_DTORS(OCStrings);
 	unsigned short	number;
-	// TODO: In OG SDK, this was aligned to have two chars or one wchar_t.
-	// Not sure what the use of either is, as it should be 4 bytes if it's a pointer,
-	// and if it's an offset it should be a number, and if this struct is a header,
-	// the plurality naming and careful 2-byte sizing is counter-intuitive.
-	FusionANSIWarning TCHAR str[sizeof(wchar_t) / sizeof(TCHAR)];
+	TCHAR			str[2];
 };
 // typedef	OCStringsA*			LPOCSTRINGS;
 // typedef	OCStringsW*			LPOCSTRINGS;
@@ -464,8 +374,7 @@ struct OCValueNames
 {
 	NO_DEFAULT_CTORS_OR_DTORS(OCValueNames);
 	unsigned short	number;
-	// TODO: OG SDK has this as ANSI, but it may be TCHAR?
-	char str[2];
+	char	str[2];
 };
 //typedef	OCValueNames*		LPOCVALUENAMES;
 
@@ -1117,13 +1026,9 @@ enum class CPF {
 
 struct ParamObject {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamObject);
-	// if positive, index of object in rhOiList
-	// If below -1, a qualifier oiList; mask with & 0x8000 then read rhQualToOiList
-	uint16_t oiList;
-	// Object unique OI number (hoOi)
-	uint16_t oi;
-	// Present only if Fusion version > FVERSION_NEWOBJECTS
-	uint16_t type;
+	unsigned short	OffsetListOI,	//
+					Number,			//
+					Type;			// Version > FVERSION_NEWOBJECTS
 };
 struct ParamTime {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamTime);
@@ -1151,10 +1056,9 @@ struct ParamInt  {
 };
 struct ParamSound {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamSound);
-	// TODO: Entry index in sound bank? or do we need handleTo?
 	short	Handle,
 			Flags;
-	FusionANSIWarning TCHAR	name[64]; // Max sound name
+	TCHAR	name[64]; // Max sound name
 	enum SoundFlags {
 		UNINTERRUPTABLE = 0x1,
 		BAD = 0x2,
@@ -1193,8 +1097,8 @@ struct ParamShoot {
 };
 struct ParamAnimation {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamAnimation);
-	short Number;
-	FusionANSIWarning TCHAR * name;
+	short	Number;
+	TCHAR *	name;
 };
 struct ParamNoP {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamNoP);
@@ -1206,7 +1110,8 @@ struct ParamPlayer {
 };
 struct ParamEvery {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamEvery);
-	long Delay, Counter;
+	long	Delay,
+			Counter;
 };
 struct ParamKey {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamKey);
@@ -1267,10 +1172,8 @@ struct ParamClick {
 struct ParamProgram {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamProgram);
 	short	Flags;				// Default flags
-	// name of the program
-	FusionANSIWarning TCHAR Path[MAX_PATH];
-	// Command line
-	FusionANSIWarning TCHAR	Command[108];
+	TCHAR	Path[MAX_PATH],		// name of the program
+			Command[108];		// Command line
 
 	enum Masks {
 		Wait = 0x1,
@@ -1279,30 +1182,27 @@ struct ParamProgram {
 };
 struct ParamCondSound {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamCondSound);
-	std::uint16_t Number;
-	std::uint16_t Flags;
-	std::uint16_t Loops;
-	FusionANSIWarning TCHAR * name;
+	unsigned short	Number,
+					Flags,
+					Loops;
+	TCHAR *			name;
 };
 struct ParamEditorComment {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamEditorComment);
 	LOGFONTV1		LogFont;			// Font
-	// These may be incorrectly positioned if ANSI ext working with Unicode runtime
-	COLORREF		ColourFont;			// text color
-	COLORREF		ColourBack;			// Background color
+	COLORREF		ColourFont,			// text color
+					ColourBack;			// Background color
 	short			Align;				// Alignement flags
 	unsigned short	TextId;				// text number in the buffer
-	FusionANSIWarning TCHAR Style[40];	// Style
+	TCHAR			Style[40];			// Style
 };
 struct ParamGroup {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamGroup);
 	short			Flags,			// Active / Inactive?
 					ID;				// Group identifier
 	// May be editor-only, missing in runtime:
-	FusionANSIWarning TCHAR Title[80];
-	// If not missing in runtime, ANSI ext + Uni runtime will have this misaligned
-	FusionANSIWarning TCHAR Password[16];
-	// If not missing in runtime, ANSI ext + Uni runtime will have this misaligned
+	TCHAR			Title[80],		// Title (max 80? chars)
+					Password[16];	// Protection (max 16? chars)
 	unsigned long	Checksum;		// Checksum
 	enum Masks {
 		INACTIVE		= 0x1,
@@ -1324,11 +1224,11 @@ struct ParamGroupPointer {
 };
 struct ParamFilename {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamFilename);
-	FusionANSIWarning TCHAR * FileName;
+	TCHAR * FileName;
 };
 struct ParamString {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamString);
-	FusionANSIWarning TCHAR * String;
+	TCHAR * String;
 };
 struct ParamCmpTime {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamCmpTime);
@@ -1384,7 +1284,7 @@ struct Param8Dirs {
 struct ParamMvt {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamMvt);
 	short	mvtNumber;
-	FusionANSIWarning TCHAR	mvtName[32];
+	TCHAR	mvtName[32];	// Max movement name = 32 bytes
 };
 struct ParamProgram2 {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamProgram2);
@@ -1396,7 +1296,7 @@ struct ParamProgram2 {
 };
 struct ParamEffect {
 	NO_DEFAULT_CTORS_OR_DTORS(ParamEffect);
-	FusionANSIWarning TCHAR * name;
+	TCHAR *	name;
 };
 
 namespace Edif {
@@ -1411,10 +1311,10 @@ namespace Edif {
 struct FastLoop
 {
 	NO_DEFAULT_CTORS_OR_DTORS(FastLoop);
-	FusionANSIWarning TCHAR * Next;
-	FusionANSIWarning TCHAR	name[64];	// Max fast loop name (64 bytes)
-	unsigned short Flags;
-	long Index;
+	TCHAR *			Next;
+	TCHAR			name[64];	// Max fast loop name (64 bytes)
+	unsigned short	Flags;
+	long			Index;
 	enum Masks {
 		Stop = 0x1,
 	};
@@ -1433,23 +1333,19 @@ enum class DEBUGGER {
 };
 
 // TREE identification
-// DBTYPE_XX enum, fixed to not conflict with Windows MFC DBTYPE
-enum class FUSION_DBTYPE
+enum class DBTYPE
 {
 	SYSTEM,
 	OBJECT,
 	HO,
 	MOVEMENT,
 	ANIMATION,
-	CF25_FLAGS,
-	MMF2_VALUES = CF25_FLAGS,
+	VALUES,
 	COUNTER,
 	SCORE,
 	LIVES,
 	TEXT,
-	EXTENSION,
-	CF25_VALUES,
-	CF25_STRINGS,
+	EXTENSION
 };
 
 // Generic entries in the tree
@@ -1460,7 +1356,7 @@ enum
 };
 #define DB_EDITABLE		0x80
 
-// Communication buffer size; used for Fusion debugger text item length
+// Communication buffer size
 #define DB_BUFFERSIZE			256
 
 #define DB_MAXGLOBALVALUES		1000	// Maximum number of global values displayed in the debugger
@@ -1477,16 +1373,12 @@ enum class SYSTEM_DB_TREE
 	DB_GLOBALSTRING,
 	DB_GVALUE,
 	DB_GSTRING,
-	// CF2.5
-	DB_SOUNDCHANNEL,
 };
 // Headerobject tree entries
 enum
 {
 	DB_XY,
-	DB_SIZE,
-	// CF2.5
-	DB_FIXEDVALUE
+	DB_SIZE
 };
 
 // Movements tree entries
@@ -1516,15 +1408,9 @@ enum
 
 struct EditDebugInfo
 {
-	// Title to edit. Cannot be null if ANSI ext in Unicode editor; otherwise if null uses a default text.
-	// @remarks This is Fusion internals, but matches the ext encoding, so not a FusionANSIWarning
-	const TCHAR * Title;
-	// Integer to edit. Floats aren't allowed.
+	TCHAR * Title;
 	int		value;
-	// Text to edit.
-	// @remarks Fusion internals, but matches the ext encoding.
 	TCHAR * text;
-	// Text length in characters, not including null; used to indicate buffer size, max of DB_BUFFERSIZE.
 	int		lText;
 };
 
@@ -1562,58 +1448,24 @@ struct objectsList {
 #define		MAX_INTERMEDIATERESULTS		256
 #define		STEP_TEMPSTRINGS	64
 
-enum class JoystickBtn : uint8_t {
-    Up    = 0b00000001,
-    Down  = 0b00000010,
-    Left  = 0b00000100,
-    Right = 0b00001000,
-    Fire1 = 0b00010000,
-    Fire2 = 0b00100000,
-    Fire3 = 0b01000000,
-    Fire4 = 0b10000000,
-};
-
 struct RunHeader2 {
 	NO_DEFAULT_CTORS_OR_DTORS(RunHeader2);
-	friend Edif::Runtime;
-	friend RunHeader;
-DarkEdifInternalAccessProtected:
-	// Previous player button press/dir move entries; see RunHeader.rhPlayer
-	// @remarks Player buttons are triggered in game tick before even timer events
-	JoystickBtn	rh2OldPlayer[MAX_PLAYERS];
-	// Modified player button press/dir move entries; see RunHeader.rhPlayer
-	// @remarks Set by (rhPlayer & rh2InputMask) ^ rh2OldPlayer = rh2NewPlayer
-	JoystickBtn	rh2NewPlayer[MAX_PLAYERS];
-	// Inhibited player button press/dir move entries
-	std::uint8_t rh2InputMask[MAX_PLAYERS];
-	// Valid player button press/dir move entries (bitmask)
-	std::uint8_t rh2InputPlayers[MAX_PLAYERS];
+	unsigned long	rh2OldPlayer,		// Previous player entries
+					rh2NewPlayer,		// Modified player entries
+					rh2InputMask,		// Inhibated players entries
+					rh2InputPlayers;	// Valid players entries (mask!)
+	unsigned char 	rh2MouseKeys,		// Mousekey entries
+					rh2ActionLoop,		// Actions flag
+					rh2ActionOn,		// Flag: are we in actions? Confirmed by Yves to be used bool-like, 0 or 1 only.
+					rh2EnablePick;  	// Flag: Are we in pick for actions?
 
-	// Mousekey entries (for player object set to mouse movement)
-	std::uint8_t rh2MouseKeys;
-	// Actions flag?
-	// TODO: If true, continues looping other action instances?
-	bool rh2ActionLoop;
-
-	// If true, currently in an action. If false, in condition, Handle, etc.
-	// @remarks Confirmed by Yves to be used bool-like, 0 or 1 only,
-	// 			so was replaced with bool
-	bool rh2ActionOn;
-	// Flag: Are we in pick for actions?
-	// If this and rh2ActionOn are both false, object instances that return false in conditions are deselected.
-	// Otherwise, they are unaffected.
-	// @remarks Replaced with bool due to bool usage in Android/iOS
-	bool rh2EnablePick;
-
-	// Number of the event
 	int		  		rh2EventCount;			// Number of the event
 	qualToOi *		rh2EventQualPos;		// Position in event objects
 	HeaderObject  * rh2EventPos;			// Position in event objects
 	objInfoList *	rh2EventPosOiList, 	// Position in oilist for TYPE exploration
 				*	rh2EventPrev;			// Previous object address
 
-	// Pushed events
-	pev *			rh2PushedEvents;	//
+	pev *			rh2PushedEvents;		//
 	unsigned char * rh2PushedEventsTop,	//
 				  * rh2PushedEventsMax;	//
 	int	  			rh2NewPushedEvents;	//
@@ -1622,37 +1474,19 @@ DarkEdifInternalAccessProtected:
 	int		  		rh2ActionLoopCount;	// Action loops counter
 	void	(*rh2ActionEndRoutine)();	// End of action routine
 
-	// Number of objects created since frame start. Increments per object instance create of any object; wraps at 16-bit back to 1, not 0.
-	// @remarks CreationCount starts as 0, but since Fusion b243, the wrap increment will be doubled to move from 65535 [-> 0] -> 1.
-	std::uint16_t rh2CreationCount;
-	// The oilType to pick, used with Create's "Pick objects with reference to value",
-	// tied with rh4PickFlags. -1 for all type.
+	// Number of objects created since frame start. Increments per object instance create of any object; wraps at 16-bit.
+	// @remarks While CreationCount starts as 0, 0 isn't used since Fusion b243 and it is incremented again to 1
+	unsigned short	rh2CreationCount;		// Number of objects created since beginning of frame
 	short			rh2EventType;
-	// Mouse coordinate, relative to screen
-	// TODO: Confirm it is relative to screen, not window
-	POINT 			rh2Mouse;
-	// Mouse coordinate, relative to client window?
-	// TODO: Confirm it is relative to client window
+	POINT 			rh2Mouse;				// Mouse coordinate
 	POINT 			rh2MouseClient;		// Mouse coordinates in the window
-	// During click events, set to the click value compared to PARAM_CLICK.
-	// Mouse button 1+ and PARAMCLICK_DOUBLE mask.
-	short rh2CurrentClick;
-private:
-	short rh2Free2;				// Ignore - Padding
-DarkEdifInternalAccessProtected:
+	short	  		rh2CurrentClick,		// For click events II
+					rh2Free2;				// Ignore - Padding
 	HeaderObject ** rh2ShuffleBuffer,
 				 ** rh2ShufflePos;
 	int		  		rh2ShuffleNumber;
 
 	POINT			rh2MouseSave;			// Mouse saving when pause
-	// Freezes the runtime when 1+. The only resumes are rh4PauseKey, and the ext getting
-	// ticked by a WndProc message, as modifying this variable from another thread is UB.
-	// @remarks While the rh2PauseCompteur counter is nonzero, most events are skipped,
-	// and you cannot queue more events via Push/Generate.
-	// It skips clock/input updates, object Handle/movement ticks,
-	// timer/event/queued-event processing, display updates.
-	// Generate/PushEvent calls will be discarded, and since Handle is paused too,
-	// WndProc messages are the only thing that can be used to resume.
 	int		  		rh2PauseCompteur;
 	unsigned long	rh2PauseTimer;
 	unsigned int	rh2PauseVbl;
@@ -1673,9 +1507,6 @@ DarkEdifInternalAccessProtected:
 
 struct RunHeader3 {
 	NO_DEFAULT_CTORS_OR_DTORS(RunHeader3);
-	friend Edif::Runtime;
-	friend RunHeader;
-DarkEdifInternalAccessProtected:
 	unsigned short	rh3Graine,			// Random generator seed
 					rh3Free;			// Ignore - padding
 
@@ -1711,7 +1542,7 @@ DarkEdifInternalAccessProtected:
 // ~~~~~~~~~~~~~~~~~~~~
 #define		KPX_MAXNUMBER					96
 typedef struct tagKPXMSG {
-	short 	( WINAPI * routine) (DWORD, HWND, unsigned int, WPARAM, LPARAM);
+	short 	( WINAPI * routine) (unsigned int, HWND, unsigned int, WPARAM, LPARAM);
 	} kpxMsg;
 #define		KPX_MAXFUNCTIONS				32
 typedef struct tagKPXLIB {
@@ -1722,178 +1553,33 @@ typedef struct tagKPXLIB {
 #define	CallRunTimeFunction2(hoPtr,num,wParam,lParam)	(hoPtr->hoAdRunHeader->rh4.rh4KpxFunctions[(int)num].routine(hoPtr, wParam, lParam) )
 #define	CallRunTimeFunction3(rh4_,num,wParam,lParam)	(rh4_.rh4KpxFunctions[num].routine(hoPtr, wParam, lParam) )
 
-// Windows runtime services; call on main thread only.
 enum class RFUNCTION {
-	// Re-enable this object's Extension::Handle calls after Handle disabled it by returning REFLAG::ONE_SHOT.
-	// @remarks In Windows, restores the handler in rhObjectList[hoNumber].oblRoutine to one based on OEFLAGS.
-	// In non-Windows, edits a bool noHandle within CExtension.
-	REHANDLE,
-
-	// Immediately trigger this object's zero-based extension condition ID (wParam).
-	// This will invalidate the caller event's selection!
-	// With the condition ID bit 0x8000 not set, lParam should be a LONG copied into rhCurParam[0],
-	// with rhCurParam[1] set to 0.
-	// If 0x8000 is set, lParam should point to &LONG[2], which elements are copied into rhCurParam[0..1].
-	// @remarks This doesn't trigger the step-through editor. PUSH_EVENT_STOP does that exclusively.
-	// The runtime stores even less object selection here than PUSH_EVENT, so make sure you call this
-	// only via DarkEdif's wrapper, or the runtime may fall over both broadly and in very specific
-	// event setups.
-	GENERATE_EVENT,
-
-	// Queue this object's extension condition ID (wParam) to run events at the end of the runtime FPS tick.
-	// This is not end of current event.
-	// Copies lParam as a LONG arg, stored as rhCurParam[0] during condition run, with rhCurOi = 0,
-	// and rhCurParam[1] not reset, thus keeping its value.
-	// There's no cleanup for your LONG lParam, so only use GenerateEvent to store pointer data.
-	// @remarks There is a MAX_PUSHEVENTS of 32, but rh2PushedEvents is a linked-list in CF2.5,
-	// and doesn't check the max, so it may be an obsolete limit.
-	PUSH_EVENT,
-
-	// MMF1, replaced with GET_STRING_SPACE_EX in MMF2+.
-	// Undocumented, but may relate to the MMF1 ext ChangeRunData export.
-	FIND_RUNDATA,
-
-	// MMF2+: Larger size runtime-managed temporary string storage. Do not free.
-	// lParam should be size in BYTES. Include the null terminator, and ANSI/Unicode char width.
-	// @remarks In old MMF1.5, this is FIND_RUNDATA.
-	GET_STRING_SPACE_EX = 3,
-
-	// Evaluates the first expression parameter, advancing the expression-token cursor.
-	// wParam requests the value type, TYPE_XXX enum.
-	// Use DarkEdif ACEParamReader, or CNC_GetFirstExpressionParameter().
-	// All parameters of an expression MUST be read.
-	GET_PARAM_1,
-
-	// Expressions only. Evaluates the next expression parameter, advancing the expression-token cursor.
-	// Use DarkEdif ACEParamReader, or CNC_GetNextExpressionParameter().
-	// All parameters of an expression MUST be read.
-	GET_PARAM_2,
-
-	// This does not cancel a pushed event or run after a pushed event stops.
-	// It's like PUSH_EVENT, saving lParam as rhCurParam[0], but also:
-	// * pauses the MMF1 step-through editor if no condition relates to this event.
-	// * saves the source object hoOi and restores in rhCurOi.
-	// @remarks Non-Windows Push Event always saves and restores hoOi.
-	// rhCurParam[1] is not reset between pushed events.
-	PUSH_EVENT_STOP,
-
-	// Only recommended when running a blocking long task on main thread, not for pausing the app.
-	// Use when opening a file selector or dialog that is meant to freeze the main thread,
-	// but without causing display freeze.
 	//
-	// Use rhQuit instead to pause the runtime, as System object does, which will activate
-	// the runtime pause cleanly at the end of a game tick.
-	// Set rh4PauseKey to break on a keypress, or use a WndProc message; the ext won't otherwise
-	// get control back from the runtime, as only WndProc is still called within the ext.
-	// @remarks This increments rh2PauseCompteur, instantly pausing most runtime processing,
-	//			skipping ticks and preventing event calls.
-	//			If rh2PauseCompteur 0 -> 1, it calls PauseRunObject on extensions, and runs the
-	//			remaining actions of the event, and remaining events of current tick that don't
-	//			check rh2PauseCompteur; which, while a practice recommended by MMF1/2 SDK docs,
-	//			is not always done.
+	REHANDLE,				// Re-enable the call to Handle() every frame
+	GENERATE_EVENT,			// Immediately create a triggered condition. Do not call in other threads.
+	PUSH_EVENT,				// Generates the event after the next event loop, only should be used if possibly cancelling this event later. Do not call in other threads.
+	GET_STRING_SPACE_EX,	// Allocates memory from MMF for a char * or wchar_t *, letting you store a string.
+	GET_PARAM_1,			// Retrieves the value of the first parameter of an a/c/e.
+	GET_PARAM_2,			// Retrieves the value of 2nd+ parameter (first call with this is 2nd, next 3rd, etc).
+	PUSH_EVENT_STOP,		// Removes event created by Push Event. Cannot do this with Generate Event as it happens immediately.
 	PAUSE,
-
-	// The opposite of PAUSE. Only used for blocking long tasks on main thread.
-	// @remarks Decrements rh2PauseCompteur if nonzero; resume only when rh2PauseCompteur
-	// is back to zero. The resume adjusts rh2 pause timers to exclude the pause time period,
-	// and clears rh4PauseKey.
 	CONTINUE,
-
-	// Request a full Fusion frame display update.
-	// For redrawing this object only, use REDRAW or return REFLAG::DISPLAY from Extension::Handle.
-	REDISPLAY,
-
-	// Not recommended. Use DarkEdif::GetMFXRelativeFolder() or GetRunningApplicationPath().
-	// Copies application path information into the lParam buffer; wParam specifies a FILEINFO.
-	// Used in Runtime.GetApplicationDrive/Directory/Path/Name and GetApplicationTempPath.
-	GET_FILE_INFOS,
-
-	// Register an extension-created child window for runtime message routing.
-	// Set hoOffsetToWindows to the window-count/HWND list first!
-	// Pass zero for both lParam and wParam.
-	// You can also define the hook, set the WndHookProc in wParam, expected format:
-	// LRESULT WINAPI WndHookProc(RunHeader * rhPtr, HWND hWnd, uint msgType, WPARAM wParam, LPARAM lParam)
+	REDISPLAY,				// Causes the entire frame to redraw
+	GET_FILE_INFOS,			// Retrieve information about the current app (see FILEINFOS namespace and Edif.Runtime.cpp)
 	SUB_CLASS_WINDOW,
-
-	// Request this object be redrawn. Consider returning REFLAG::DISPLAY from Extension::Handle() instead.
-	// Use Runtime.Redraw() to run this.
-	REDRAW,
-
-	// Queues this object instance in rhDestroyList, to be destroyed at the end of the current event tick.
-	// Doesn't set HeaderObjectFlags::Destroyed. Use Runtime.Destroy().
+	REDRAW,					// Causes the object to redraw this extension
 	DESTROY,
-
-	// Do not use. Temporary expression-return string storage; size in bytes is wParam, with lParam unused.
-	// @remarks The runtime recycles the storage.
-	// MMF2 SDK docs specify a limit of 65 KiB limit for this non-EX version.
-	// MMF1 SDK docs only defines this, not EX.
-	// GET_STRING_SPACE_EX reads its size from lParam instead.
-	GET_STRING_SPACE,
-
-	// Execute a program; pass a ParamProgram * in lParam. wParam is unused.
-	// Use Runtime.ExecuteProgram().
+	GET_STRING_SPACE,		// Deprecated GET_STRING_SPACE_EX; affords less memory
 	EXECUTE_PROGRAM,
-
-	// Do not use.
-	// @remarks Not sure if this is a 16-bit hold-over to get a far pointer,
-	// or something to do with system objects. Is not implemented in CF 296.9.
 	GET_OBJECT_ADDRESS,
-
-	// Decode and advances past the action/condition parameter at hoCurrentParam,
-	// with wParam specifying the expected type.
-	// Use the DarkEdif ACEParamReader instead, or the CNC_Get*Parameter macros
 	GET_PARAM,
-
-	// Do not use.
-	// @remarks Not present in CF2.5. In MMF1 SDK but not documented.
-	// EXPPARAM_XX enum may relate.
 	GET_EXP_PARAM,
-
-	// For actions/conditions with 1-2 parameters; they are by default supplied as int,
-	// even if the runtime read them and got a float. This reads the cached pre-evaluated
-	// values back as float.
-	// wParam is arg index, 0 or 1. Does not re-evaluate the expression to get its float value.
-	// @remarks The float is stored in rh4ExpValue1/2. In MMF2 those are CValues,
-	// in MMF1 they're DWORDs, supplemented with rh4ExpType1/2.
 	GET_PARAM_FLOAT,
-
-	// MMF2 and later: Fusion debugger during Run Application: open the integer editor.
-	// You should not need to call this yourself, FusionDebugger will handle it.
-	EDIT_INT,
-
-	// MMF2 and later: Fusion debugger during Run Application: open the text editor.
-	// You should not need to call this yourself, FusionDebugger will handle it.
-	EDIT_TEXT,
-
-	// MMF2 and later: Call this object's movement with function ID wParam and opaque argument lParam.
-	// Intended for use by movement-influencing extensions, e.g. Clickteam Movement Controller.
-	// See Runtime.CallMovement().
+	EDIT_INT,				// Edittime only: Opens a dialog box to edit an integer
+	EDIT_TEXT,				// Edittime only: Opens a dialog box to edit text.
 	CALL_MOVEMENT,
-
-	// MMF2 and later: Set this object's position to X = wParam, Y = lParam through the runtime position service.
-	// This is preferable over editing hoX/hoY directly as it will notify movements.
-	// See Runtime.SetPosition().
 	SET_POSITION,
-
-	// MMF2 and later: Return the runtime's condition/action/expression dispatch tables; see Runtime.GetCallTables().
-	GET_CALL_TABLES,
-
-	// CF2.5: instantly triggers a common-object condition number (wParam), instead of a standard condition ID.
-	// lParam should be a pointer to a LONG[2].
-	// This can be used for triggering conditions that are common to all objects, such as "Animation has finished".
-	// Like GENERATE_EVENT, this does not preserve the caller's selection.
-	GENERATE_COMMON_EVENT,
-
-	// CF2.5: return a runtime random value using wParam as the maximum argument.
-	RANDOM,
-
-	// CF2.5: add the HeaderObject * in lParam to the current object selection.
-	ADD_CURRENT_OBJECT,
-
-	// CF2.5 build 292.02+: decode/advance the next action/condition parameter as a plain integer,
-	// rather than reading the parameter type and handling it differently, as CNC_GetIntParameter
-	// would do. Internal use only.
-	GET_PARAM_INT,
+	GET_CALL_TABLES
 };
 
 // For A/C: interprets parameter by requesting runtime evaluate, based on hoCurrentParam
@@ -1901,8 +1587,7 @@ enum class RFUNCTION {
 #define CNC_GetIntParameter(rdPtr)						CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM, 0, 0)
 #define CNC_GetStringParameter(rdPtr)					CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM, 0xFFFFFFFF, 0)
 #define CNC_GetFloatParameter(rdPtr)					CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM, 2, 0)
-// For A/C taking <= 2 params only: reads a number param as float, does not re-evaluate.
-// The values are read back from rhPtr->rh4.rh4ExpValue1/2
+// For A/C taking <= 2 params only: reads a number param as float, does not re-evaluate
 #define CNC_GetFloatValue(rdPtr, par)					CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM_FLOAT, par, 0)
 #define CNC_GetFirstExpressionParameter(rdPtr, lParam, wParam)	CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM_1, wParam, lParam)
 #define CNC_GetNextExpressionParameter(rdPtr, lParam, wParam)	CallRunTimeFunction(rdPtr, RFUNCTION::GET_PARAM_2, wParam, lParam)
@@ -1913,7 +1598,7 @@ enum class RFUNCTION {
 typedef void (* CALLANIMATIONS) (HeaderObject *, int);
 #define callAnimations(hoPtr, anim) ( (hoPtr->hoAdRunHeader)->rh4.rh4Animations(hoPtr, anim) )
 
-typedef DWORD (* CALLDIRATSTART) (HeaderObject *, DWORD);
+typedef unsigned int (* CALLDIRATSTART) (HeaderObject *, unsigned int);
 #define callDirAtStart(hoPtr, initDir) ( (hoPtr->hoAdRunHeader)->rh4.rh4DirAtStart(hoPtr, initDir) )
 
 typedef BOOL (* CALLMOVEIT) (HeaderObject *);
@@ -1945,7 +1630,6 @@ struct RunHeader4
 	friend ExpressionManager_Windows;
 	friend RunHeader;
 	friend HeaderObject;
-	friend void DarkEdif::LateInit(Extension*);
 DarkEdifInternalAccessProtected:
 	// Jump table offset
 	kpj * rh4KpxJumps;
@@ -1961,7 +1645,7 @@ DarkEdifInternalAccessProtected:
 	// ?
 	void (* rh4Animations)(HeaderObject  *, int);
 	// Get direction at start
-	DWORD (* rh4DirAtStart)(HeaderObject  *, DWORD);
+	std::uint32_t (* rh4DirAtStart)(HeaderObject  *, unsigned int);
 	// Move object
 	BOOL (* rh4MoveIt)(HeaderObject  *);
 	// Approach object
@@ -1981,14 +1665,14 @@ DarkEdifInternalAccessProtected:
 	// Save the current action
 	event2 * rh4ActionStart;
 	std::int32_t rh4PauseKey;
-	FusionANSIWarning TCHAR * rh4CurrentFastLoop;
+	TCHAR * rh4CurrentFastLoop;
 	std::int32_t rh4EndOfPause;
 	// Number of the event for OR conditions - not useful for exts
 	std::int32_t rh4EventCountOR;
 	std::int16_t rh4ConditionsFalse;
 	std::int16_t rh4MouseWheelDelta;
 	std::int32_t rh4OnMouseWheel;
-	FusionANSIWarning TCHAR * rh4PSaveFilename;
+	TCHAR * rh4PSaveFilename;
 	std::uint32_t rh4MusicHandle;
 	std::uint32_t rh4MusicFlags;
 	std::uint32_t rh4MusicLoops;
@@ -2006,12 +1690,11 @@ DarkEdifInternalAccessProtected:
 	void * rh4ForEachs;
 	void * rh4CurrentForEach;
 	void * rh4CurrentForEach2;
-	void * rh4TimerEvents; // TODO: is this tagTimerEvent?
+	void * rh4TimerEvents;
 	void * rh4PosOnLoop;
 	std::int16_t rh4ComplexOnLoop;
-	std::uint8_t rh4CreateBodies; // added in a CF2.5 build
 	// Free, unknown usage
-	char rh4QuitString[3];
+	char rh4QuitString[4];
 
 	// Object pick flags 00-31
 	std::uint32_t rh4PickFlags0;
@@ -2026,17 +1709,10 @@ DarkEdifInternalAccessProtected:
 
 	std::int16_t rh4DroppedFlag;
 	std::int16_t rh4NDroppedFiles;
-	FusionANSIWarning TCHAR * rh4DroppedFiles;
+	TCHAR * rh4DroppedFiles;
 
 	FastLoop * rh4FastLoops;
-	union {
-		// Replaced in CF2.5, possibly earlier
-		// TODO: Confirm build this was switched
-		FusionANSIWarning TCHAR* rh4CreationErrorMessages_Old;
-		// Active in CF2.5, unknown build
-		// TODO: Confirm build this was switched
-		int rh4NumberOfFastLoops;
-	};
+	TCHAR * rh4CreationErrorMessages;
 	// New V2
 	CValueMultiPlat	rh4ExpValue1;
 	CValueMultiPlat rh4ExpValue2;
@@ -2056,7 +1732,6 @@ DarkEdifInternalAccessProtected:
 	// Menu handled in an event? - is this bool?
 	char rh4MenuEaten;
 private:
-	// Still unused in latest SDK
 	std::int16_t rh4Free2;
 DarkEdifInternalAccessProtected:
 	// For OnClose event (?)
@@ -2084,12 +1759,12 @@ DarkEdifInternalAccessProtected:
 	std::int16_t rh4LastQuickDisplay;
 	// Correct start of frame with fade in
 	std::uint8_t rh4CheckDoneInStart;
-	// Unused in MMF2, re-used in a CF2.5 build
-	// TODO: Confirm build this was switched
-	std::uint8_t rh4PauseJoystickReady;
+private:
+	std::uint8_t rh4Free0;
+DarkEdifInternalAccessProtected:
 	// A ptr to mV struct
 	mv * rh4Mv;
-	// Old cursor for ShowMouse / HideMouse in Vitalize/editor mode
+	// Old cursor for Show / HideMouse in Vitalize! mode
 	HCURSOR				rh4OldCursor;
 	// Collision object address (?)
 	HeaderObject  *		rh4_2ndObject;
@@ -2125,14 +1800,10 @@ DarkEdifInternalAccessProtected:
 	std::int32_t rh4Operators[MAX_INTERMEDIATERESULTS];
 
 	// Debut zone 256 long ?
-	FusionANSIWarning TCHAR ** rh4PTempStrings;
+	TCHAR ** rh4PTempStrings;
 	std::int32_t rh4MaxTempStrings;
-
-	// Unused until CF2.5, unknown build
-	FusionANSIWarning TCHAR * rh4CreationErrorMessages;
-
 	// Free buffer ?
-	std::int32_t rh4Free4[256-3];
+	std::int32_t rh4Free4[256-2];
 
 	// Pointer on the current string
 	std::int32_t rh4NCurTempString;
@@ -2197,7 +1868,7 @@ struct RunHeader {
 	std::size_t get_MaxObjects();
 	// Gets number of valid object instances currently in frame
 	std::size_t get_NObjects();
-	CRunAppMultiPlat* get_App();
+	CRunApp* get_App();
 
 	int get_WindowX() const;
 	int get_WindowY() const;
@@ -2206,7 +1877,7 @@ struct RunHeader {
 	// Converts a OI number to a OIList index, suitable for GetOIListByIndex()
 	short GetOIListIndexFromOi(const short oi);
 	// Gets a qualifier OIList by its offset
-	qualToOi* GetQualToOiListByOffset(std::size_t offset);
+	qualToOi* GetQualToOiListByOffset(std::size_t byteOffset);
 	RunObjectMultiPlatPtr GetObjectListOblOffsetByIndex(std::size_t index);
 	EventGroupFlags GetEVGFlags();
 
@@ -2220,7 +1891,6 @@ DarkEdifInternalAccessProtected:
 	friend HeaderObject;
 	friend rCom;
 	friend DarkEdif::Surface;
-	friend void DarkEdif::LateInit(Extension*);
 	void *				rhIdEditWin,		// npWin or Win *, but evaluates to void *
 		 *				rhIdMainWin;
 	void *				rhIdAppli;			// npAppli or Appli *, but evaluates to void *
@@ -2229,7 +1899,7 @@ DarkEdifInternalAccessProtected:
 						rhHMainWin,			// Call GetClientRect(HMainWin, RECT *) to get the real client area
 						rhHTopLevelWnd;
 
-	CRunAppMultiPlat *	rhApp;				// Application info
+	CRunApp *			rhApp;				// Application info
 	CRunFrameMultiPlat*	rhFrame;			// Frame info
 
 	unsigned int		rhJoystickPatch;	// To reroute the joystick
@@ -2240,7 +1910,7 @@ DarkEdifInternalAccessProtected:
 						rhMouseUsed;		// Players using the mouse
 
 	unsigned short		rhGameFlags,		// Game flags
-						rhInUpdateScrollPos;
+						rhFree;				// Alignment
 	unsigned int		rhPlayer;			// Current players entry
 
 	short 				rhQuit,
@@ -2252,22 +1922,15 @@ DarkEdifInternalAccessProtected:
 	int					rhNObjects,
 						rhMaxObjects;
 
-	// Added in CF2.5 296.06, set to either 1 or 8, see AH2OPT2::FIX_QUALIFIER_LIMIT, unused earlier
-	unsigned int		rhQualToOiListSize;
-	unsigned int		rhFree2[3];			// !No description in original SDK
+	unsigned int		rhFree2[4];			// !No description in original SDK
 
 	int 				rhNumberOi;			// Number of OI in the list
 	objInfoList *		rhOiList;			// ObjectInfo list
 
-	unsigned int *		rhEvents[7+1];		// Events pointers (NUMBER_OF_SYSTEM_TYPES+1)
-	struct eventOffsets
-	{
-		DWORD evgOffset;
-		DWORD evtOffset;
-	};
-	eventOffsets *		rhEventLists; // Pointers on pointers list
-	HeaderObject *		rhEvFree;			// Timer pointers
-	unsigned int *		rhEventAlways;		// Pointers on events to see at each loop
+	unsigned int *		rhEvents[7+1],		// Events pointers (NUMBER_OF_SYSTEM_TYPES+1)
+				 *		rhEventLists,		// Pointers on pointers list
+				 *		rhFree8,			// Timer pointers
+				 *		rhEventAlways;		// Pointers on events to see at each loop
 	EventGroupMP*		rhPrograms;			// Program pointers
 	short *				rhLimitLists;		// Movement limitation list
 	qualToOi *			rhQualToOiList;		// Conversion qualifier->oilist
@@ -2306,55 +1969,25 @@ DarkEdifInternalAccessProtected:
 						rhFirstObjectNumber;	// Number, for collisions
 
 	long				rhOiListPtr;		// OI list enumeration
-	short 				rhObListNext;		// Branch label
+	short 				rhObListNext,		// Branch label
 
-	// 0 or 1. If 1, indicates rhDestroyList should be scanned for set bits, and the objects
-	// referenced destroyed.
-	// Non-Windows uses this as an "instances to destroy" counter, Windows uses it as a bool.
-	short rhDestroyPos;
-
-	// Re-used in CF2.5 build 295.2+ in place of rhFree5 variable
-	// @remarks Latest orig CF2.5 SDK still has it as long rhFree5
-	int rhLastCreatedObjectFixedValue;
-	long				rhFree6;
+						rhDestroyPos;
+	long				rhFree5,
+						rhFree6;
 
 	RunHeader2			rh2;				// Sub-structure #1
 	RunHeader3			rh3;				// Sub-structure #2
 	RunHeader4			rh4;				// Sub-structure #3
 
-	// Bitfield of objects to destroy at end of this tick, read when rhDestroyPos is 1.
-	// rhPtr->rhDestroyList[hoNumber / 32] |= 1u << (hoNumber % 32);
-	// If you destroy a new instance during DestroyRunObject, it may be handled in current tick
-	// or delayed until end of next tick, dependent on bit scan pointer position vs the newly destroyed hoNumber.
-	unsigned long *		rhDestroyList;
+	unsigned long *		rhDestroyList;		// Destroy list address
 
 	int					rhDebuggerCommand;	// Current debugger command
-
-	char				rhFree13[DB_BUFFERSIZE - (8 * 3)];		// Buffer libre!
-
-	// Added at some point in CF2.5, present in 296.9
-	std::uint64_t rhFrameTime, rhFrameTimeBase, rhFrameTimeTotal;
-
+	char				rhFree13[DB_BUFFERSIZE];		// Buffer libre!
 	void *				rhDbOldHO;
 	unsigned short		rhDbOldId,
 						rhFree7;
 
 	objectsList *		rhObjectList;			// Object list address
-
-	// Fields present in 296.9 Run App, but not fully documented:
-	objInfoList ** rhModifiedOiList;
-	objInfoList ** rhModifiedOiListEnd;
-	int rhDpiY;
-	int rhCachedEventCount;
-	short rhCachedOi;
-	short rhCachedOiFree;
-	HeaderObject * rhCachedSelectedObject;
-	// Opaque pointers: the PDB describes runtime-owned STL vectors; their ABI is not exposed here.
-	void * rhCollisionCandidates; // vector<CollisionCandidate>
-	void * rhCollisionObjects; // vector<HeaderObject *>
-	void * rhSelectionStack; // vector<vector<SaveSelection>>
-	event2 * rhChildEventToExecute;
-	void * rhIndexedFastLoops; // vector<EventGroupMP *>
 };
 //typedef	RunHeader 	* fprh;
 //typedef	RunHeader 	* RunHeader *;
@@ -2427,7 +2060,7 @@ DarkEdifInternalAccessProtected:
 	// Used with path movement, works with rhLoopCount
 	int hoMark1, hoMark2;
 	// Name of the current node for path movements
-	FusionANSIWarning TCHAR * hoMT_NodeName;
+	TCHAR * hoMT_NodeName;
 
 	// 0+ ID of the current A/C/E call, set before their ext function is run
 	// This is not Fusion event number, it is A/C/E index in ext
@@ -2679,7 +2312,7 @@ DarkEdifInternalAccessProtected:
 			int		MT_XStart;
 			int		MT_YStart;
 			int		MT_Pause;
-			FusionANSIWarning TCHAR * MT_GotoNode;
+			TCHAR *	MT_GotoNode;
 		};
 		struct
 		{
@@ -2824,9 +2457,8 @@ DarkEdifInternalAccessProtected:
 	int	 			rsFlash,				// When flashing objects
 					rsFlashCount,
 					rsLayer,				// Layer
-					rsZOrder;				// Z-order value
-	// Creation flags; although used throughout sprite lifetime
-	SpriteFlag		rsCreaFlags;
+					rsZOrder,				// Z-order value
+					rsCreationFlags;		// Creation flags
 	std::uint32_t	rsBackColor;			// background saving color
 
 	// Sprite blit effects, a bitmask?
@@ -2839,17 +2471,8 @@ DarkEdifInternalAccessProtected:
 	// For software display modes, semi-transparency stores 0 to 0x80,
 	// and other display modes are
 	std::uint32_t	rsEffectParam;
-	// Handling flags
-	RunSpriteFlag	rsFlags;
-
-	// Saved during a fade-in, then put in rsCreaFlags.
-	// This is technically a SpriteFlag set, but the type is too large.
-	// @remarks Noted as something to fix collisions during transition fade-in.
-	// 			However, as it's too large to save all flags, I am concerned it erases
-	//			higher level flags if it's ever read back.
-	//			Besides the initial copy with trim-out from rsCreaFlags,
-	//			only SpriteFlag::Hidden is set and removed.
-	std::uint16_t	rsFadeCreaFlags;
+	RunSpriteFlag	rsFlags;				// Handling flags
+	unsigned short	rsFadeCreationFlags;	// Saved during a fadein
 };
 //typedef RunSprite rSpr;
 //typedef RunSprite *	LPRSP;
@@ -2870,7 +2493,7 @@ DarkEdifInternalAccessProtected:
 			int				  Free1[25 - 1];	// 26 = number of alterable values
 			std::uint32_t	  InternalFlags;
 			std::uint8_t	  Free2[26];		// 26 = number of alterable values
-			FusionANSIWarning const TCHAR * *   Strings;			// Alterable strings (will be null if never used, including if blank in obj properties); change with mvMalloc/mvFree
+			const TCHAR * *   Strings;			// Alterable strings (will be null if never used, including if blank in obj properties); change with mvMalloc/mvFree
 			int				  NumAltStrings;
 		} CF25;
 		struct MMF2 {
@@ -2878,14 +2501,14 @@ DarkEdifInternalAccessProtected:
 			int				  rvFree1[26 - 1];
 			std::uint32_t	  rvValueFlags;
 			std::uint8_t	  rvFree2[26];
-			FusionANSIWarning const TCHAR *	  rvStrings[10];	// Alterable strings (will be null if never used, including if blank in obj properties); change with mvMalloc/mvFree
+			const TCHAR *	  rvStrings[10];	// Alterable strings (will be null if never used, including if blank in obj properties); change with mvMalloc/mvFree
 		} MMF2;
 	};
 
 public:
 	std::size_t GetAltValueCount() const;
 	std::size_t GetAltStringCount() const;
-	FusionANSIWarning const TCHAR* GetAltStringAtIndex(const std::size_t) const;
+	const TCHAR* GetAltStringAtIndex(const std::size_t) const;
 	const CValueMultiPlat * GetAltValueAtIndex(const std::size_t) const;
 	void SetAltStringAtIndex(const std::size_t, const std::tstring_view&);
 	void SetAltValueAtIndex(const std::size_t, const double);
@@ -2986,13 +2609,7 @@ DarkEdifInternalAccessProtected:
 
 	int	   		rcNMovement;			// Number of the current movement
 	CRunMvt *	rcRunMvt;				// Pointer to extension movement
-	// Sprite ID if defined; can be nulled mid-runtime for a live object,
-	// if object is deactivated by being out of frame area (rh3XMinimum etc)
-	// @remarks An inactivated object is also indicated by RSFLAG::SLEEPING set in ros.rsFlags
-	//			When it's destroyed from being far instead (rh3XMinimumKill etc),
-	//			then not just rcSprite, but the whole ext instance is destroyed,
-	//			like the usual Destroy action.
-	CSprite * 	rcSprite;
+	Sprite * 	rcSprite;				// Sprite ID if defined
 	int	 		rcAnim;					// Wanted animation
 	int	   		rcImage;				// Current frame
 	float		rcScaleX;
@@ -3029,7 +2646,6 @@ DarkEdifInternalAccessProtected:
 struct ForbiddenInternals2;
 
 // RUNDATA, but with all OEFlags and all parts, like what an Active object has
-// @remarks Source: cncf.h
 struct RunObject {
 	NO_DEFAULT_CTORS_OR_DTORS(RunObject);
 	// Reads the header information all objects have available. Cross-platform safe. Never null.
@@ -3080,91 +2696,63 @@ struct RunObject {
 
 
 
-// Old extHeader struct, the first member of an ext's EDITDATA
-// @remarks Source: cncf.h
-// TODO: was this used for MMF1?
+// ------------------------------------------------------
+// EXTENSION EDITION HEADER STRUCTURE
+// ------------------------------------------------------
 struct extHeader_v1
 {
 	NO_DEFAULT_CTORS_OR_DTORS(extHeader_v1);
 DarkEdifInternalAccessProtected:
-	// Size of EDITDATA that follows
-	int16_t extSize;
-	// Max possible size of EDITDATA that follows?
-	int16_t extMaxSize;
-	// For conversion purpose
-	int16_t extOldFlags;
-	// Version number
-	int16_t extVersion;
+	short extSize,
+		  extMaxSize,
+		  extOldFlags,		// For conversion purpose
+		  extVersion;		// Version number
 };
-//typedef extHeader_v1*	LPEXTV1;
+//typedef extHeader_v1*	extHeader *V1;
 
-// System object struct (text, question, score, lives, counter)
-// @remarks Source: cncf.h
+// ------------------------------------------------------
+// System objects (text, question, score, lives, counter)
+// ------------------------------------------------------
 struct rs {
 	NO_DEFAULT_CTORS_OR_DTORS(rs);
 DarkEdifInternalAccessProtected:
-	HeaderObject 	rsHeaderObject;	// For all the objects
-	rCom			rsCommon;			// Anims / movements / sprites structures
-	rMvt			rsMovement;		// Mouvement structure
-	RunSprite		rsSprite;			// Sprite handling
+	HeaderObject 	HeaderObject;	// For all the objects
+	rCom			Common;			// Anims / movements / sprites structures
+	rMvt			Movement;		// Mouvement structure
+	RunSprite		Sprite;			// Sprite handling
 
-	short			rsPlayer;			// Number of the player if score or lives
-	short			rssFlags;			// Type + flags
+	short			Player;			// Number of the player if score or lives
+	short			Flags;			// Type + flags
 
 	union {
-		LPBYTE rsSubAppli;	// Application (CCA object)
+		unsigned char * SubAppli;	// Application (CCA object)
 	};
 	union
 	{
-		int			rsMini;
-		int			rsOldLevel;
+		int			Mini;
+		int			OldLevel;
 	};
 	union
 	{
-		int			rsMaxi;				//
-		int			rsLevel;
+		int			Maxi;				//
+		int			Level;
 	};
-	CValueMultiPlat rsValue;
-	// Max width capacity (for lives, counters, texts)
-	LONG			rsBoxCx;
-	// Max height capacity (for lives, counters, texts)
-	LONG			rsBoxCy;
-	double			rsMiniDouble;
-	double			rsMaxiDouble;
-	// Counter only. When displaying as animation, the index in CDefCounters frames
-	// @remarks When HBar/VBar, is used as a clobber for calculating bar size
-	short			rsOldFrame;
-	// String only. Stores CreateObjectInfo::Flags on create.
-	// If FirstText is set, this object won't be destroyed on request, just hidden.
-	// @remarks The first instance of a String object is not destroyed on request, but hidden.
-	// It is kept so the font entry ID is kept live, but it was a dubious
-	// optimization that nowadays is not useful.
-	// Note rsHidden is also declared in non-Windows Counter ports,
-	// but seems unused.
-	unsigned char	rsHidden;
-	// A modified flag to avoid useless zone re-calculations. Unused before CF2.5 build 283.9.
-	unsigned char rsModified;
-	// String object: the buffer containing alterable text, or a copy of paragraph text.
-	// May be null indicating blank.
-	FusionANSIWarning TCHAR * rsTextBuffer;
-	// String object: Length of rsTextBuffer in BYTES
-	// Only present in Windows.
-	int rsBuffer;
-	// Font bank entry ID
-	int16_t rsFont;
-private:
-	// Padding added as rsFont is only int16 in non-Windows,
-	// so it was probably a int32 in OG Windows SDK for faux padding
-	int16_t rsFree2;
-DarkEdifInternalAccessProtected:
+	CValueMultiPlat Value;
+	LONG			BoxCx;			// Dimensions box (for lives, counters, texts)
+	LONG			BoxCy;
+	double			MiniDouble;
+	double			MaxiDouble;
+	short			OldFrame;		// Counter only
+	unsigned char	Hidden;
+	unsigned char	Free;
+	TCHAR *			TextBuffer;		// text buffer
+	int				LBuffer;		// Length of the buffer in BYTES
+	unsigned int	Font;			// Temporary font for texts
 	union {
-		// String object: Text color
-		COLORREF	rsTextColor;
-		// Counter object: If VBar/HBar mode, the first bar color
-		COLORREF	rsColor1;
+		COLORREF	TextColor;		// text color
+		COLORREF	Color1;			// Bar color
 	};
-	// Counter object: If VBar/HBar mode, the second bar color for gradient mode
-	COLORREF		rsColor2;
+	COLORREF		Color2;			// Gradient bar color
 };
 //typedef	rs *	LPRS;
 
@@ -3174,28 +2762,16 @@ DarkEdifInternalAccessProtected:
 // OI (frame object)
 //
 
-// Object Info Load Flags, used in COI structs
-// @remarks Source: cncr.h
-// TODO: Flesh out usage
+// Object Info Load Flags
 enum class OILFlags : std::uint16_t
 {
-	// OILF_OCLOADED: ObjectCommon loaded?
-	OC_LOADED = 0x1,
-	// OILF_ELTLOADED: Font/Image bank elements loaded?
-	ELT_LOADED = 0x2,
-	// OILF_TOLOAD: ?
-	TO_LOAD = 0x4,
-	// OILF_TODELETE: ?
-	TO_DELETE = 0x8,
-	// OILF_CURFRAME: ?
-	CUR_FRAME = 0x10,
-	// OILF_TORELOAD: Reload images when frame change
-	// Used with animation replace color action
-	// TODO: When is this used? Just there?
-	TO_RELOAD = 0x20,
-	// OILF_ELTLOADED: Ignore load on call option
-	// TODO: What does this override, including app level and Android frame level options?
-	IGNORE_LOAD_ON_CALL = 0x40,
+	OC_LOADED = 0x1,			//
+	ELT_LOADED = 0x2,			//
+	TO_LOAD = 0x4,				//
+	TO_DELETE = 0x8,			//
+	CUR_FRAME = 0x10,			//
+	TO_RELOAD = 0x20,			// Reload images when frame change
+	IGNORE_LOAD_ON_CALL = 0x40,	// Ignore load on call option
 };
 enum_class_is_a_bitmask(OILFlags);
 
@@ -3232,10 +2808,10 @@ DarkEdifInternalAccessProtected:
 	// @remarks Ties with EventProgram RepeatFlag, which doesn't feature in Windows SDK
 	std::int8_t oilNextFlag;
 
-	// Qualifier optimization variable, previously oilFree
-	// https://community.clickteam.com/forum/thread/111194-about-the-oilfree/?postID=784444#post784444
-	std::uint16_t oilQualOptValue;
+private:
+	std::uint16_t oilFree; // Padding
 
+DarkEdifInternalAccessProtected:
 	// Number of all object instances of this type
 	std::int32_t oilNObjects;
 
@@ -3290,7 +2866,7 @@ DarkEdifInternalAccessProtected:
 	// Qualifiers for this object
 	std::int16_t oilQualifiers[MAX_QUALIFIERS];
 	// user-specified object name, cropped to 24 chars, guaranteed end with NULL
-	FusionANSIWarning TCHAR oilName[OINAME_SIZE];
+	TCHAR oilName[OINAME_SIZE];
 	// Selection in a list of events with OR
 	std::int32_t 	oilEventCountOR;
 	#ifdef HWABETA
@@ -3342,7 +2918,7 @@ public:
 	// @remarks The name is the top field in the About tab of object properties.
 	//			This cropping is done on Fusion runtime side, and stored in built apps pre-cropped,
 	//			so it is cropped on all platforms.
-	FusionANSIWarning const TCHAR * get_name();
+	const TCHAR * get_name();
 
 	// Reads the qualifiers array of this object at passed zero-based index. Pass 0 to 7 only. Returns -1 if invalid.
 	// @remarks Objects cannot have more than MAX_QUALIFIERS (8) qualifiers.
@@ -3467,9 +3043,7 @@ enum_class_is_a_bitmask(CreateObjectInfo::Flags);
 // -------------------------
 #define	COF_NOMOVEMENT		0x1
 #define	COF_HIDDEN			0x2
-// String objects aren't destroyed, so first String gets kept via cobFlags
-// This is probably to keep paragraph texts or fonts alive
-#define	COF_FIRSTTEXT		0x4
+#define	COF_FIRSTTEXT		0x4 // String objects aren't destroyed, so first String gets kept via cobFlags
 #define COF_CREATEDATSTART	0x8
 
 // Qualifier to oilist for machine language
@@ -3666,28 +3240,16 @@ DarkEdifInternalAccessProtected:
 };
 
 // To push an event
-
-// Used in pushed events, used for pushed events per FPS tick; only applies in MMF2 and earlier.
-// Since CF2.5, pev is stored as a linked list with no hard limit
+// ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #define		MAX_PUSHEDEVENTS	32
 
-// Pushed event data queued to run
 struct pev {
 	NO_DEFAULT_CTORS_OR_DTORS(pev);
 DarkEdifInternalAccessProtected:
-	// CF2.5 only: next queued event in linked list.
-	// MMF2 and earlier uses a fixed size of pushed events, and doesn't have this variable.
-	pev* pevNext;
-	// Event code, can be extension condition or common condition,
-	// although PUSH_EVENT only writes an extension condition
 	long	pevCode;
-	// Function called to run the events, not the condition callback.
 	void (* pevRoutine)(HeaderObject *, long);
-	// The lParam passed to PushEvent/PushEventStop; copied to rhCurParam[0] during dispatch.
 	long	pevParam;
-	// The object to run the event on.
 	HeaderObject *	pevObject;
-	// If you used PushEventStop, the rhCurOi is stored, if PushEvent, 0 is stored.
 	short	pevOi;
 };
 #define	PIXEL_SPEED					5
@@ -3808,50 +3370,27 @@ struct AppHeader {
 DarkEdifInternalAccessProtected:
 	friend CRunAppMultiPlat;
 	friend Edif::Runtime;
-	// Structure size
-	unsigned int gaSize;
-	// Flags (GA_XXX defines)
-	unsigned short gaFlags;
-	// New flags (GANF_XXX defines)
-	unsigned short gaNewFlags;
-	// Graphic mode
-	unsigned short gaMode;
-	// Other Flags (GAOF_XXX defines?)
-	unsigned short gaOtherFlags;
-	// Window x-size
-	short gaXWinSize;
-	// Window y-size
-	short gaYWinSize;
-	// Initial player score
-	unsigned int gaScoreInit;
-	// Initial player number of lives
-	unsigned int gaLivesInit;
-	// Player controls
-	PlayerCtrls gaPlayerCtrls[4];
-	// App border colour
-	unsigned int gaBorderColour;
-	// Number of frames
-	// TODO: taking into account pauses?
-	unsigned int gaNbFrames;
-	// Application FPS
-	// TODO: Intended, current?
-	unsigned int gaFrameRate;
-	// Index of Window menu for MDI applications
-	unsigned char gaMDIWindowMenu;
-	// Since CF2.5 291: number of application back buffers
-	unsigned char gaBackBuffers;
-private:
-	// Padding to a multiple of 4 bytes
-	unsigned char gaFree[2];
+	unsigned int	size;					// Structure size
+	unsigned short	Flags,					// Flags (GA_XXX defines)
+					NewFlags,				// New flags (GANF_XXX defines)
+					Mode,					// Graphic mode
+					OtherFlags;				// Other Flags (GAOF_XXX defines?)
+	short			XWinSize,				// Window x-size
+					YWinSize;				// Window y-size
+	unsigned int	ScoreInit,				// Initial score
+					LivesInit;				// Initial number of lives
+	PlayerCtrls		PlayerCtrls[4];			// Player controls
+	unsigned int	BorderColour,			// Border colour
+					NbFrames,				// Number of frames (taking into account pauses?)
+					FrameRate;				// Application FPS
+	unsigned char	MDIWindowMenu,			// Index of Window menu for MDI applications
+					Free[3];				// Padding to a multiple of 4 bytes
 };
 
 // gaFlags
 #define	GA_BORDERMAX				0x1
-#define	GA_HEADINGWHENMAXIMIZED		0x1
 #define	GA_NOHEADING				0x2
 #define	GA_PANIC					0x4
-#define	GA_STRETCHTOFIT				0x4
-#define	GA_STRETCHINSIDE			0x4
 #define	GA_SPEEDINDEPENDANT			0x8
 #define	GA_STRETCH					0x10
 #define	GA_LOADALLIMAGESATSTART		0x20
@@ -3869,31 +3408,18 @@ private:
 #define	GANF_RELOCFILES				0x2
 #define	GANF_RUNFRAME				0x4
 #define	GANF_SAMPLESEVENIFNOTFOCUS	0x8
-// Added in MMF1 build 92
 #define	GANF_NOMINIMIZEBOX			0x10
-// Added in MMF1 build 92
 #define	GANF_NOMAXIMIZEBOX			0x20
-// Added in MMF1 build 92
 #define	GANF_NOTHICKFRAME			0x40
-// Added in MMF1 build 92
 #define	GANF_DONOTCENTERFRAME		0x80
-// Added in MMF1.5 initial build 101
 #define	GANF_SCREENSAVER_NOAUTOSTOP	0x100
-// Added in MMF1.5 build 101
 #define	GANF_DISABLE_CLOSE			0x200
-// Added in MMF1.5 build 105
 #define	GANF_HIDDENATSTART			0x400
-// Added in MMF1.5 build 110
 #define	GANF_XPVISUALTHEMESUPPORT	0x800
-// Addded in MMF2
 #define	GANF_VSYNC					0x1000
-// Addded in MMF2
 #define	GANF_RUNWHENMINIMIZED		0x2000
-// Addded in MMF2
 #define	GANF_MDI					0x4000
-// Addded in MMF2
 #define	GANF_RUNWHILERESIZING		0x8000
-
 #define	GAOF_DEBUGGERSHORTCUTS		0x1
 #define	GAOF_DDRAW					0x2
 #define	GAOF_DDRAWVRAM				0x4
@@ -3910,94 +3436,43 @@ private:
 #define	GAOF_JAVAAPPLET				0x2000
 #define	GAOF_D3D9					0x4000
 #define	GAOF_D3D8					0x8000
-// GAOF_D3D11 would be D3D8 + 9 together.
-
-enum class AH2OPT : std::uint32_t {
-	KEEPSCREENRATIO = 0x1,
-	FRAMETRANSITION = 0x2,				// (HWA only) a frame has a transition
-	RESAMPLESTRETCH = 0x4,				// (HWA only) "resample when resizing" (works with "resize to fill window" option)
-	GLOBALREFRESH = 0x8,				// (Mobile) force global refresh
-	MULTITASK = 0x10,					// (iPhone) Multitask
-	RTL = 0x20,							// (Unicode) Right-to-left reading
-	STATUSLINE = 0x40,					// (iPhone/Android) Display status line
-	RTLLAYOUT = 0x80,					// (Unicode) Right-to-left layout
-	ENABLEIAD = 0x100,					// (iPhone) Enable iAd
-	IADBOTTOM = 0x200,					// (iPhone) Display ad at bottom
-	AUTOEND = 0x400,					// (Android) Exits app when switched away
-	DISABLEBACKBUTTON = 0x800,			// (Android) Disable Back button behavior (ending app when no ext intercepts the Back key)
-	ANTIALIASED = 0x1000,				// (iPhone) Smooth resizing on bigger screens
-	CRASHREPORTING = 0x2000,			// (Android) Enable online crash reporting
-	REQUIREGPU = 0x4000,				// (Android) Application requires a GPU
-	KEEPRESOURCESBETWEENFRAMES = 0x8000,// (HTML5) Keep resources between frames
-	WEBGL = 0x10000,					// (HTML5) WebGL
-	OPENGL1 = 0x10000,					// (Android) Open GL 1.1
-	OPENGL30 = 0x20000,					// (Android) Open GL 3.0
-	OPENGL31 = 0x40000,					// (Android) Open GL 3.1
-	SYSTEMFONT = 0x80000,				// (Android) Use system font in text objects
-	RUNEVENIFNOTFOCUS = 0x100000,		// (HTML5) Run even if not focus
-	KEYBOVERAPPWINDOW = 0x200000,		// (Android) Display keyboard over app window
-	OUYA = 0x400000,					// (Android) OUYA application
-	PRELOADERQUIT = 0x800000,			// (HTML5) Allow HTML5 preloader to quit when data is loaded
-	LOADALLDATAATSTART = 0x1000000,		// (HTML5) Load all HTML5 resources at start
-	LOADSOUNDSONTOUCH = 0x2000000,		// (HTML5) On iOS wait for a touch to start the sounds
-	DESTROYIFNOINACTIVATE = 0x4000000,	// (All) Allow "Destroy if too far from frame" when "Inactivate if too far from window" is set to No
-	DISABLEIME = 0x8000000,				// (Windows) Disable IME
-	REDUCECPUUSAGE = 0x10000000,		// (Windows) Reduce CPU usage on idle
-	MACAUTOFILEREDIRECT = 0x20000000,	// (Mac) Automatic file redirection
-	PREMULTIPLIEDALPHA = 0x40000000,	// Premultiplied alpha
-	OPTIMPLAYSAMPLE = 0x80000000,		// (Windows) Optimize Play Sample
-};
-enum_class_is_a_bitmask(AH2OPT);
-
-enum class SCREENORIENTATION : std::uint16_t {
-	// Android/iOS: portrait standing straight
-	PORTRAIT = 0,
-	// Android/iOS: 90 degree rotation anti-clockwise
-	LANDSCAPE_LEFT = 1,
-	// iOS: 90 degree rotation clockwise
-	LANDSCAPE_RIGHT = 2,
-	// Android/iOS: All four 90 degree orientations
-	AUTO = 3,
-	// Android/iOS: Both landscape orientations
-	LANDSCAPE_AUTO = 4,
-	// iOS: Both portrait orientations
-	PORTRAIT_AUTO = 5,
-	// iOS uses 6 for upside portrait and 7 for sensor in CRunApp/MainViewController, but that's not stored in AppHeader2
-};
-
-enum class AH2OPT2 : std::uint16_t {
-	NONE = 0,
-	// Android/iOS: Listen to object-level Load on Call flags; OIL_LOADONCALL
-	// By default, OIFlags::LOAD_ON_CALL is ignored. OILFlags::IGNORE_LOAD_ON_CALL
-	// TODO: Not sure how this interacts with the frame-level Load On Call.
-	ENABLE_LOAD_ON_CALL = 0x0001,
-	// Android/iOS: Use Windows-like box collisions for obstacle backgrounds, which doesn't
-	// let a single object being box collision treat the non-box 2nd object as box
-	// instead of fine collision
-	WINDOWS_LIKE_BOX_COLLISIONS = 0x0002,
-	// Allow selection of objects marked destroyed in child events
-	SELECT_DELETED_OBJECTS_IN_CHILD_EVENTS = 0x0004,
-	// Android: Images in the application are premultiplied
-	PREMULTIPLIED_IMAGES = 0x0008,
-	// CF2.5 296.06 and later: the setting of "Fix qualifier limit error", encodes
-	// rhQualToOiList offsets as multiplies of 8-bytes instead of 1-byte, see rhQualToOiListSize
-	FIX_QUALIFIER_LIMIT = 0x0020,
-};
-enum_class_is_a_bitmask(AH2OPT2);
 
 // Optional header
 struct AppHeader2 {
 	NO_DEFAULT_CTORS_OR_DTORS(AppHeader2);
 DarkEdifInternalAccessProtected:
-	AH2OPT				Options;
-	std::uint32_t		BuildType,
-						BuildFlags;
-	std::uint16_t		ScreenRatioTolerance;
-	// Android/iOS: Stores screen rotation, limited differently per OS
-	SCREENORIENTATION	ScreenAngle;
-	// Unused in MMF2?
-	std::uint16_t		iPhoneDisplayOption;
-	AH2OPT2				Options2;
+	unsigned int	Options,
+					BuildType,
+					BuildFlags;
+	unsigned short	ScreenRatioTolerance,
+					ScreenAngle;			// 0 (no rotation/portrait), 1 (90 clockwise/landscape left), 2 (90 anticlockwise/landscape right), 3 (automatic portrait), 4 (automatic landscape), 5 (fully automatic)
+	unsigned int	Unused2;
+};
+
+enum class AH2OPT {
+	KEEPSCREENRATIO = 0x1,
+	FRAMETRANSITION = 0x2,		// (HWA only) a frame has a transition
+	RESAMPLESTRETCH = 0x4,		// (HWA only) "resample when resizing" (works with "resize to fill window" option)
+	GLOBALREFRESH = 0x8,		// (Mobile) force global refresh
+	MULTITASK = 0x10,			// (iPhone) Multitask
+	RTL = 0x20,					// (Unicode) Right-to-left reading
+	STATUSLINE = 0x40,			// (iPhone/Android) Display status line
+	RTLLAYOUT = 0x80,			// (Unicode) Right-to-left layout
+	ENABLEIAD = 0x100,			// (iPhone) Enable iAd
+	IADBOTTOM = 0x200,			// (iPhone) Display ad at bottom
+	AUTOEND = 0x400,			// (Android) Exits app when switched away
+	DISABLEBACKBUTTON = 0x800,	// (Android) Disable Back button behavior (ending app when no ext intercepts the Back key)
+	ANTIALIASED = 0x1000,		// (iPhone) Smooth resizing on bigger screens
+	CRASHREPORTING = 0x2000,	// (Android) Enable online crash reporting
+};
+
+enum class SCREENORIENTATION {
+	PORTRAIT,
+	LANDSCAPE_LEFT,
+	LANDSCAPE_RIGHT,
+	AUTO,
+	LANDSCAPE_AUTO,
+	PORTRAIT_AUTO,
 };
 
 #ifndef	  _H2INC
@@ -4027,18 +3502,6 @@ enum class BUILDTYPE {
 	XNA_PHONE,
 	XNA_XBOX_APP,
 	XNA_PHONE_APP,
-	HTML5, // no longer used, see HTML5DEVEL/HTML5FINAL
-	VITA,
-	VITADEVEL,
-	VITAFINAL, // no longer used
-	HTML5DEVEL,
-	HTML5FINAL,
-	OUYA,
-	MACAPP,
-	MACPROJECT,
-	W81JS,
-	W10JS,
-	ANDROID_AAB,
 	STDMAX,			// end of standard build types
 };
 
@@ -4108,28 +3571,21 @@ DarkEdifInternalAccessProtected:
 };
 
 // leFlags
-#define	LEF_DISPLAYNAME			0x00000001
-#define	LEF_GRABDESKTOP			0x00000002
-#define	LEF_KEEPDISPLAY			0x00000004
-// #define LEF_FADEIN			0x00000008
-// #define LEF_FADEOUT			0x00000010
-#define	LEF_TOTALCOLMASK		0x00000020
-#define	LEF_PASSWORD			0x00000040
-#define	LEF_RESIZEATSTART		0x00000100
-#define	LEF_DONOTCENTER			0x00000200
-#define	LEF_FORCE_LOADONCALL	0x00000400
-#define	LEF_NOSURFACE			0x00000800
-#define	LEF_RESERVED_1			0x00001000
-#define	LEF_RESERVED_2			0x00002000
-#define	LEF_RECORDDEMO			0x00004000
-#define	LEF_TIMEDMVTS			0x00008000
-#define LEF_HASPHYSICS			0x00010000
-#define	LEF_TRANSPARENTBKD		0x00020000		// Html5
-#define LEF_FAKEFRAME			0x00040000
-#define	LEF_DONTERASED3D		0x00080000
-#define	LEF_IGNORE_LOADONCALL	0x00100000
-//#define LEF_ZBUFFER			0x00100000
-
+#define	LDISPLAYNAME		0x1
+#define	LGRABDESKTOP		0x2
+#define	LKEEPDISPLAY		0x4
+// #define LFADEIN			0x8
+// #define LFADEOUT			0x10
+#define	LTOTALCOLMASK		0x20
+#define	LPASSWORD			0x40
+#define	LRESIZEATSTART		0x100
+#define	LDONOTCENTER		0x200
+#define	LFORCE_LOADONCALL	0x400
+#define	LNOSURFACE			0x800
+#define	LRESERVED_1			0x1000
+#define	LRESERVED_2			0x2000
+#define	LRECORDDEMO			0x4000
+#define	LTIMEDMVTS			0x8000
 
 //////////////////////////////////////////////////////////////////////////////
 // Layers
@@ -4180,8 +3636,6 @@ DarkEdifInternalAccessProtected:
 };
 
 #define EFFECTOPT_BKDTEXTUREMASK	0x000F
-#define EFFECTOPT_ZBUFFER			0x0100
-#define EFFECTOPT_WANTSPIXELSIZE	0x0200
 
 struct EffectParamsHdr {
 	NO_DEFAULT_CTORS_OR_DTORS(EffectParamsHdr);
@@ -4231,8 +3685,6 @@ enum class OIFlags : short
 	RESERVED_1 = 0x8,
 	GLOBAL_EDITOR_NO_SYNC = 0x10,
 	GLOBAL_EDITOR_FORCE_SYNC = 0x20,
-	// Added in CF2.5+ 292.02?
-	DONT_CREATE_AT_START = 0x40,
 };
 
 
@@ -4260,13 +3712,13 @@ DarkEdifInternalAccessProtected:
 // ObjInfo/FrameItem ObjectsCommon
 //
 
-// Obstacle types - previously OBSTACLE_XX enum
-enum class FusionObstacleType : std::uint32_t {
-	None,
-	Solid,
-	Platform,
-	Ladder,
-	Transparent,		// for Add Backdrop
+// Obstacle types
+enum class OBSTACLE {
+	NONE,
+	SOLID,
+	PLATFORM,
+	LADDER,
+	TRANSPARENT_,		// for Add Backdrop
 };
 
 ////////////////////////////////
@@ -4280,8 +3732,8 @@ DarkEdifInternalAccessProtected:
 	unsigned int	size;				// OC size?
 
 	// Obstacle type & collision mode
-	FusionObstacleType	ObstacleType;	// Obstacle type
-	std::uint32_t		ColMode;		// Collision mode (0 = fine, 1 = box)
+	unsigned short	ObstacleType;		// Obstacle type
+	unsigned short	ColMode;			// Collision mode (0 = fine, 1 = box)
 
 	int				X, Y;				// Size
 };
@@ -4310,14 +3762,12 @@ enum class SHAPE {
 	ELLIPSE
 };
 
-// Fusion Windows cSurface fill type enum - used to be named FILLTYPE_XX, but that is used by Windows
-// @remarks Windows SDK uses FILLTYPE enum in vssym32.h, and FillType in UIAutomationCore.h
-//			This is separately defined to cross-platform DarkEdif::Surface::SurfaceFill::FillType
-enum class WinSurf_FillType : uint16_t {
-	None,
-	Solid,
-	Gradient,
-	Motif
+// Fill types
+enum class FILLTYPE {
+	NONE,
+	SOLID,
+	GRADIENT,
+	MOTIF
 };
 
 // Line flags
@@ -4334,30 +3784,30 @@ enum class WinSurf_FillType : uint16_t {
 class FillType_Data {
 	NO_DEFAULT_CTORS_OR_DTORS(FillType_Data);
 public:
-	WinSurf_FillType fillType;
+	unsigned short			FillType;
 
 	// Fill type
 	union {
 		// Lines in non-filled mode
 		struct {
-			std::uint32_t LineFlags;
+			unsigned int LineFlags;		// Only for lines in non filled mode
 		};
 
 		// Solid colour
 		struct {
-			COLORREF Color;
+			COLORREF Color;			// Solid
 		};
 
 		// Gradient
 		struct {
 			COLORREF	 Color1,
 						 Color2;
-			std::uint32_t GradientFlags;
+			unsigned int GradientFlags;
 		};
 
 		// Image
 		struct {
-			std::uint16_t Image;
+			unsigned short Image;			// Image
 		};
 	};
 };
@@ -4458,10 +3908,10 @@ typedef otText	*	fpot;
 typedef	struct txString {
 	NO_DEFAULT_CTORS_OR_DTORS(txString);
 DarkEdifInternalAccessProtected:
-	unsigned short tsFont;				// Font
-	unsigned short tsFlags;			// Flags
-	COLORREF tsColor;			// Color
-	FusionANSIWarning TCHAR	tsChar[];
+	unsigned short		tsFont;				// Font
+	unsigned short		tsFlags;			// Flags
+	COLORREF			tsColor;			// Color
+	TCHAR				tsChar[];
 } txString;
 typedef	txString	*	fpts;
 //#define	sizeof_ts	8					// (sizeof(txString)-1)
@@ -4739,35 +4189,25 @@ enum	{
 
 // Options for EditSurfaceParams, EditImageParams, EditAnimationParams
 enum class PictureEditOptions : std::uint32_t {
-	None				= 0x0000,
+	None				= 0x00,
 	// User cannot change the image size
-	FixedImageSize		= 0x0001,
+	FixedImageSize		= 0x01,
 	// User can edit the hot spot
-	EditableHotSpot		= 0x0002,
+	EditableHotSpot		= 0x02,
 	// User can edit the action point
-	EditableActionPoint = 0x0004,
+	EditableActionPoint = 0x04,
 	// 16 colors image, Windows palette
-	SixteenColors		= 0x0008,
+	SixteenColors		= 0x08,
 	// User cannot add / remove frames
-	FixedNumOfImages	= 0x0010,
-	// Internal only - Numbers
-	Numbers				= 0x0020,
+	FixedNumOfImages	= 0x10,
 	// No transparent color
-	NoTransparentColor	= 0x0040,
+	NoTransparentColor	= 0x20,
 	// No alpha channel
-	NoAlphaChannel		= 0x0080,
-	// Internal only
-	AppIcon				= 0x0100,
-	// Internal only
-	IconPalette			= 0x0200,
+	NoAlphaChannel		= 0x40,
 	// The animation can be empty (only transparent images)
 	// If this option is not specified, Fusion refuses to close the picture editor
 	// if the animation is empty.
-	CanBeTransparent	= 0x0400,
-	// Frames cannot be moved
-	CannotMoveFrames	= 0x0800,
-	// CF2.5 only? Frames can be renamed
-	CanRenameFrames		= 0x1000
+	CanBeEmpty			= 0x80
 };
 enum_class_is_a_bitmask(PictureEditOptions);
 
@@ -4823,136 +4263,118 @@ using EditAnimationParamsA = EditAnimationParams<char>;
 struct mv {
 	NO_DEFAULT_CTORS_OR_DTORS(mv);
 	// Common to editor and runtime
-	HINSTANCE			mvHInst;			// Application HINSTANCE
-	void *				mvIdAppli;			// Application object in DLL
-	void *				mvIdMainWin;		// Main window object in DLL
-	void *				mvIdEditWin;		// Child window object in DLL
-	HWND				mvHMainWin,			// Main window handle
-						mvHEditWin;			// Child window handle
-	HPALETTE			mvHPal256;			// 256 color palette
-	unsigned short		mvAppMode,			// Screen mode with flags
-						mvScrMode;			// Screen mode (SM_8=256, SM_15=32768, SM_16=65536, SM_32=16 million colors)
-	// Edit time only: top-left coordinates
-	DWORD mvEditDXDocToClient, mvEditDYDocToClient;
-
-	// Image filter manager
-	CImageFilterMgr * mvImgFilterMgr;
-	// Sound filter manager
-	CSoundFilterMgr * mvSndFilterMgr;
-	// Sound manager
-	CSoundManager * mvSndMgr;
+	HINSTANCE			HInst;				// Application HINSTANCE
+	void *				IdAppli;			// Application object in DLL
+	void *				IdMainWin;			// Main window object in DLL
+	void *				IdEditWin;			// Child window object in DLL
+	HWND				HMainWin,			// Main window handle
+						HEditWin;			// Child window handle
+	HPALETTE			HPal256;			// 256 color palette
+	unsigned short		AppMode,			// Screen mode with flags
+						ScrMode;			// Screen mode (SM_8=256, SM_15=32768, SM_16=65536, SM_32=16 million colors)
+	unsigned int		EditDXDocToClient,	// Edit time only: top-left coordinates
+						EditDYDocToClient;
+	CImageFilterMgr *	ImgFilterMgr;		// Image filter manager
+	CSoundFilterMgr *	SndFilterMgr;		// Sound filter manager
+	CSoundManager *		SndMgr;				// Sound manager
 
 	union {
-#if EditorBuild
-		// Opaque struct for Fusion. Only known detail is it is a different address between MFAs loaded in Fusion.
-		CEditApp* mvEditApp;
-#endif
-		// Current application, runtime - not usable in frame editor and co, just runtime
-		CRunApp* mvRunApp;
+		CEditApp *		EditApp;			// Current application, edit time - different address per loaded MFA
+		CRunApp *		RunApp;				// Current application, runtime - not usable in frame editor and co, just runtime
 	};
 	union {
-#if EditorBuild
-		CEditFrame* mvEditFrame;
-#endif
-		CRunFrame* mvRunFrame;
+		CEditFrame *	EditFrame;
+		CRunFrame *		RunFrame;
 	};
 
-	// Current RunHeader, containing most main details as rhPtr
-	RunHeader * mvRunHdr;
-	DWORD mvPextsHoldingGlobals;
-	// Preferences (sound on/off)
-	FusionANSIWarning TCHAR * subType;
-	// Full screen mode
-	BOOL mvFullScreen;
-	// App filename
-	FusionANSIWarning TCHAR * mvMainAppFileName;
-	int					mvAppListCount;
-	int					mvAppListSize;
-	CRunApp**			mvAppList;
-	int					mvExtListCount;
-	int					mvExtListSize;
-	FusionANSIWarning TCHAR ** mvExtList;
-	int					mvNbDllTrans;
-	dllTrans*			mvDllTransList;
-	DWORD				mvJoyCaps[32];
-	HHOOK				mvHMsgHook;
-	int					mvModalLoop;
-	int					mvModalSubAppCount;
-	UINT				mvLanguageID;
-	LPCWSTR				mvModuleTextsPathname;
-	// Implemented in build 296.02+, unused earlier
-	BOOL				mvVSync;
-	UINT				mvReturnCode;
-	LPVOID				mvFree;
+	// Runtime
+	RunHeader *			RunHdr;				// Current RunHeader
+	unsigned int		PextsHoldingGlobals;				// Preferences (sound on/off)
+	TCHAR *				subType;
+	BOOL				FullScreen;			// Full screen mode
+	TCHAR *				MainAppFileName;	// App filename
+	int					AppListCount;
+	int					AppListSize;
+	CRunApp**			AppList;
+	int					ExtListCount;
+	int					ExtListSize;
+	TCHAR **			ExtList;
+	int					NbDllTrans;
+	dllTrans*			DllTransList;
+	unsigned int		JoyCaps[32];
+	HHOOK				HMsgHook;
+	int					ModalLoop;
+	int					ModalSubAppCount;
+	void *				Free[5];
 
 	// Functions
 	////////////
 
 	// Editor: Open Help file
-	void (CALLBACK * mvHelpA) (const char * pHelpFile, DWORD nID, LPARAM lParam);
+	void (CALLBACK * HelpA) (const char * pHelpFile, unsigned int nID, LPARAM lParam);
 
 	// Editor: Get default font for object creation
 	// pStyle can be NULL to ignore; cbSize is size of pStyle's buffer.
-	BOOL (CALLBACK * mvGetDefaultFontA) (LOGFONTA * plf, char * pStyle, int cbSize);
+	BOOL (CALLBACK * GetDefaultFontA) (LOGFONTA * plf, char * pStyle, int cbSize);
 
 	// Editor: Edit images and animations
-	BOOL (CALLBACK * mvEditSurfaceA) (void * edPtr, EditSurfaceParamsA* pParams, HWND hParent);
-	BOOL (CALLBACK * mvEditImageA) (void * edPtr, EditImageParamsA * pParams, HWND hParent);
-	BOOL (CALLBACK * mvEditAnimationA) (void * edPtr, EditAnimationParamsA * pParams, HWND hParent);
+	BOOL (CALLBACK * EditSurfaceA) (void * edPtr, EditSurfaceParamsA* pParams, HWND hParent);
+	BOOL (CALLBACK * EditImageA) (void * edPtr, EditImageParamsA * pParams, HWND hParent);
+	BOOL (CALLBACK * EditAnimationA) (void * edPtr, EditAnimationParamsA * pParams, HWND hParent);
 
 	// Runtime: Extension User data
 	// @remarks Introduced in MMF1.5, missing in MMF1.2 and below. Runtime only.
-	void * (CALLBACK * mvGetExtUserData) (CRunApp* pApp, HINSTANCE hInst);
-	void * (CALLBACK * mvSetExtUserData) (CRunApp* pApp, HINSTANCE hInst, void * pData);
+	void * (CALLBACK * GetExtUserData) (CRunApp* pApp, HINSTANCE hInst);
+	void * (CALLBACK * SetExtUserData) (CRunApp* pApp, HINSTANCE hInst, void * pData);
 
 	// Runtime: Register dialog box
-	void (CALLBACK * mvRegisterDialogBox) (HWND hDlg);
-	void (CALLBACK * mvUnregisterDialogBox) (HWND hDlg);
+	void (CALLBACK * RegisterDialogBox) (HWND hDlg);
+	void (CALLBACK * UnregisterDialogBox) (HWND hDlg);
 
 	// Runtime: Add surface as backdrop object
-	void (CALLBACK * mvAddBackdrop) (cSurface * pSf, int x, int y, DWORD dwInkEffect, DWORD dwInkEffectParam, int nObstacleType, int nLayer);
+	void (CALLBACK * AddBackdrop) (cSurface * pSf, int x, int y, unsigned int dwInkEffect, unsigned int dwInkEffectParam, int nObstacleType, int nLayer);
 
 	// Runtime: Binary files
-	BOOL (CALLBACK * mvGetFileA)(const char * pPath, char * pFilePath, DWORD dwFlags);
-	void (CALLBACK * mvReleaseFileA)(const char * pPath);
-	HANDLE (CALLBACK * mvOpenHFileA)(const char * pPath, DWORD * pDwSize, DWORD dwFlags);
-	void (CALLBACK * mvCloseHFile)(HANDLE hf);
+	BOOL (CALLBACK * GetFileA)(const char * pPath, char * pFilePath, unsigned int dwFlags);
+	void (CALLBACK * ReleaseFileA)(const char * pPath);
+	HANDLE (CALLBACK * OpenHFileA)(const char * pPath, unsigned int * pDwSize, unsigned int dwFlags);
+	void (CALLBACK * CloseHFile)(HANDLE hf);
 
 	// Plugin: download file
-	int (CALLBACK * mvLoadNetFileA) (char * pFilename);
+	int (CALLBACK * LoadNetFileA) (char * pFilename);
 
 	// Plugin: send command to Vitalize
-	int (CALLBACK * mvNetCommandA) (int, void *, DWORD, void *, DWORD);
+	int (CALLBACK * NetCommandA) (int, void *, unsigned int, void *, unsigned int);
 
 	// Editor & Runtime: Returns the version of MMF or of the runtime
 	// Return is a bitmask of three different flag sets; MMFVERSION_MASK, MMFBUILD_MASK, MMFVERFLAG_MASK
-	DWORD (CALLBACK * mvGetVersion) ();
+	unsigned int (CALLBACK * GetVersion) ();
 
 	// Editor & Runtime: callback function for properties or other functions
-	LRESULT	(CALLBACK * mvCallFunction) (EDITDATA * edPtr, CallFunctionIDs nFnc, LPARAM lParam1, LPARAM lParam2, LPARAM lParam3);
+	LRESULT	(CALLBACK * CallFunction) (EDITDATA * edPtr, CallFunctionIDs nFnc, LPARAM lParam1, LPARAM lParam2, LPARAM lParam3);
 
 	// Editor: Open Help file (UNICODE)
-	void (CALLBACK * mvHelpW) (const wchar_t * pHelpFile, DWORD nID, LPARAM lParam);
+	void (CALLBACK * HelpW) (const wchar_t * pHelpFile, unsigned int nID, LPARAM lParam);
 
 	// Editor: Get default font for object creation (UNICODE)
 	// pStyle can be NULL to ignore; cbSize is size of pStyle's buffer in WCHARs.
-	BOOL (CALLBACK * mvGetDefaultFontW) (LOGFONTW * plf, wchar_t * pStyle, int cbSize);
+	BOOL (CALLBACK * GetDefaultFontW) (LOGFONTW * plf, wchar_t * pStyle, int cbSize);
 
 	// Editor: Edit images and animations (UNICODE)
-	BOOL (CALLBACK * mvEditSurfaceW) (EDITDATA * edPtr, EditSurfaceParamsW * Params, HWND Parent);
-	BOOL (CALLBACK * mvEditImageW) (EDITDATA * edPtr, EditImageParamsW * Params, HWND Parent);
-	BOOL (CALLBACK * mvEditAnimationW) (EDITDATA * edPtr, EditAnimationParamsW * Params, HWND Parent);
+	BOOL (CALLBACK * EditSurfaceW) (EDITDATA * edPtr, EditSurfaceParamsW * Params, HWND Parent);
+	BOOL (CALLBACK * EditImageW) (EDITDATA * edPtr, EditImageParamsW * Params, HWND Parent);
+	BOOL (CALLBACK * EditAnimationW) (EDITDATA * edPtr, EditAnimationParamsW * Params, HWND Parent);
 
 	// Runtime: Binary files (UNICODE)
-	BOOL (CALLBACK * mvGetFileW)(const wchar_t * pPath, wchar_t * pFilePath, DWORD dwFlags);
-	void (CALLBACK * mvReleaseFileW)(const wchar_t * pPath);
-	HANDLE (CALLBACK * mvOpenHFileW)(const wchar_t * pPath, DWORD * pDwSize, DWORD dwFlags);
+	BOOL (CALLBACK * GetFileW)(const wchar_t * pPath, wchar_t * pFilePath, unsigned int dwFlags);
+	void (CALLBACK * ReleaseFileW)(const wchar_t * pPath);
+	HANDLE (CALLBACK * OpenHFileW)(const wchar_t * pPath, unsigned int * pDwSize, unsigned int dwFlags);
 
 	// Plugin: download file
-	int	(CALLBACK * mvLoadNetFileW) (wchar_t * pFilename);
+	int	(CALLBACK * LoadNetFileW) (wchar_t * pFilename);
 
 	// Plugin: send command to Vitalize
-	int	(CALLBACK * mvNetCommandW) (int, void *, DWORD, void *, DWORD);
+	int	(CALLBACK * NetCommandW) (int, void *, unsigned int, void *, unsigned int);
 
 	// Place-holder for next versions
 	void * AdditionalFncs[6];
@@ -4961,31 +4383,31 @@ struct mv {
 //typedef mv *LPMV;
 
 #ifdef _UNICODE
-	#define mvHelp				mvHelpW
-	#define mvGetDefaultFont	mvGetDefaultFontW
-	#define mvEditSurface		mvEditSurfaceW
-	#define mvEditImage			mvEditImageW
-	#define mvEditAnimation		mvEditAnimationW
-	#define mvGetFile			mvGetFileW
-	#define mvReleaseFile		mvReleaseFileW
-	#define mvLoadNetFile		mvLoadNetFileW
-	#define mvNetCommand		mvNetCommandW
-	#define	mvGetFile			mvGetFileW
-	#define	mvReleaseFile		mvReleaseFileW
-	#define mvOpenHFile			mvOpenHFileW
+	#define mvHelp				HelpW
+	#define mvGetDefaultFont	GetDefaultFontW
+	#define mvEditSurface		EditSurfaceW
+	#define mvEditImage			EditImageW
+	#define mvEditAnimation		EditAnimationW
+	#define mvGetFile			GetFileW
+	#define mvReleaseFile		ReleaseFileW
+	#define mvLoadNetFile		LoadNetFileW
+	#define mvNetCommand		NetCommandW
+	#define	mvGetFile			GetFileW
+	#define	mvReleaseFile		ReleaseFileW
+	#define mvOpenHFile			OpenHFileW
 #else
-	#define mvHelp				mvHelpA
-	#define mvGetDefaultFont	mvGetDefaultFontA
-	#define mvEditSurface		mvEditSurfaceA
-	#define mvEditImage			mvEditImageA
-	#define mvEditAnimation		mvEditAnimationA
-	#define mvGetFile			mvGetFileA
-	#define mvReleaseFile		mvReleaseFileA
-	#define mvLoadNetFile		mvLoadNetFileA
-	#define mvNetCommand		mvNetCommandA
-	#define	mvGetFile			mvGetFileA
-	#define	mvReleaseFile		mvReleaseFileA
-	#define mvOpenHFile			mvOpenHFileA
+	#define mvHelp				HelpA
+	#define mvGetDefaultFont	GetDefaultFontA
+	#define mvEditSurface		EditSurfaceA
+	#define mvEditImage			EditImageA
+	#define mvEditAnimation		EditAnimationA
+	#define mvGetFile			GetFileA
+	#define mvReleaseFile		ReleaseFileA
+	#define mvLoadNetFile		LoadNetFileA
+	#define mvNetCommand		NetCommandA
+	#define	mvGetFile			GetFileA
+	#define	mvReleaseFile		ReleaseFileA
+	#define mvOpenHFile			OpenHFileA
 #endif
 
 // 3rd parameter of CREATEIMAGEFROMFILE
@@ -5002,152 +4424,128 @@ struct CreateImageFromFileInfo {
 #if EditorBuild
 // Callback function macros for mvCallFunction
 inline void mvInsertProps(mv * mV, EDITDATA * edPtr, PropData* pProperties, unsigned int nInsertPropID, BOOL bAfter) \
-	{ if (!pProperties) return; mV->mvCallFunction(edPtr, CallFunctionIDs::INSERTPROPS, (LPARAM)pProperties, (LPARAM)nInsertPropID, (LPARAM)bAfter); }
+	{ if (!pProperties) return; mV->CallFunction(edPtr, CallFunctionIDs::INSERTPROPS, (LPARAM)pProperties, (LPARAM)nInsertPropID, (LPARAM)bAfter); }
 
 inline void mvRemoveProp(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::REMOVEPROP, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
+	{ mV->CallFunction(edPtr, CallFunctionIDs::REMOVEPROP, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
 
 inline void mvRemoveProps(mv * mV, EDITDATA * edPtr, PropData* pProperties) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::REMOVEPROPS, (LPARAM)pProperties, (LPARAM)0, (LPARAM)0); }
+	{ mV->CallFunction(edPtr, CallFunctionIDs::REMOVEPROPS, (LPARAM)pProperties, (LPARAM)0, (LPARAM)0); }
 
 inline void mvRefreshProp(mv * mV, EDITDATA * edPtr, unsigned int nPropID, BOOL bReInit) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::REFRESHPROP, (LPARAM)nPropID, (LPARAM)bReInit, (LPARAM)0); }
+	{ mV->CallFunction(edPtr, CallFunctionIDs::REFRESHPROP, (LPARAM)nPropID, (LPARAM)bReInit, (LPARAM)0); }
 
 inline void * mvReAllocEditData(mv * mV, EDITDATA * edPtr, unsigned int dwNewSize) \
-	{ return (void *)mV->mvCallFunction(edPtr, CallFunctionIDs::REALLOCEDITDATA, (LPARAM)edPtr, dwNewSize, 0); }
+	{ return (void *)mV->CallFunction(edPtr, CallFunctionIDs::REALLOCEDITDATA, (LPARAM)edPtr, dwNewSize, 0); }
 
-// Warning: if you request a string prop value, it will not match ext encoding, but editor encoding.
-// You'll get a Prop_WStr for MMF2 Unicode + CF2.5 editor, Prop_AStr for MMF2 ANSI.
+
 inline Prop * mvGetPropValue(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
-	{ return (Prop *)mV->mvCallFunction(edPtr, CallFunctionIDs::GETPROPVALUE, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
+	{ return (Prop *)mV->CallFunction(edPtr, CallFunctionIDs::GETPROPVALUE, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
 
-// Warning: if you request a string prop value, it will not match ext encoding, but editor encoding.
-// You'll get a Prop_WStr for MMF2 Unicode + CF2.5 editor, Prop_AStr for MMF2 ANSI.
 inline Prop * mvGetAppPropValue(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
-	{ return (Prop *)mV->mvCallFunction(edPtr, CallFunctionIDs::GETAPPPROPVALUE, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
+	{ return (Prop *)mV->CallFunction(edPtr, CallFunctionIDs::GETAPPPROPVALUE, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
 
-// Warning: if you request a string prop value, it will not match ext encoding, but editor encoding.
-// You'll get a Prop_WStr for MMF2 Unicode + CF2.5 editor, Prop_AStr for MMF2 ANSI.
 inline Prop * mvGetFramePropValue(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
-	{ return (Prop *)mV->mvCallFunction(edPtr, CallFunctionIDs::GETFRAMEPROPVALUE, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
+	{ return (Prop *)mV->CallFunction(edPtr, CallFunctionIDs::GETFRAMEPROPVALUE, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
 
 inline void mvSetPropValue(mv * mV, EDITDATA * edPtr, unsigned int nPropID, Prop * pValue) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::SETPROPVALUE, (LPARAM)nPropID, (LPARAM)pValue, (LPARAM)0); }
+	{ mV->CallFunction(edPtr, CallFunctionIDs::SETPROPVALUE, (LPARAM)nPropID, (LPARAM)pValue, (LPARAM)0); }
 
 inline void mvSetAppPropValue(mv * mV, EDITDATA * edPtr, unsigned int nPropID, Prop * pValue) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::SETAPPPROPVALUE, (LPARAM)nPropID, (LPARAM)pValue, (LPARAM)0); }
+	{ mV->CallFunction(edPtr, CallFunctionIDs::SETAPPPROPVALUE, (LPARAM)nPropID, (LPARAM)pValue, (LPARAM)0); }
 
 inline void mvSetFramePropValue(mv * mV, EDITDATA * edPtr, unsigned int nPropID, Prop * pValue) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::SETFRAMEPROPVALUE, (LPARAM)nPropID, (LPARAM)pValue, (LPARAM)0); }
+	{ mV->CallFunction(edPtr, CallFunctionIDs::SETFRAMEPROPVALUE, (LPARAM)nPropID, (LPARAM)pValue, (LPARAM)0); }
 
-inline bool mvGetPropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
-	{ return mV->mvCallFunction(edPtr, CallFunctionIDs::GETPROPCHECK, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0) != 0; }
+inline unsigned int mvGetPropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
+	{ return (unsigned int)mV->CallFunction(edPtr, CallFunctionIDs::GETPROPCHECK, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
 
-inline bool mvGetAppPropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
-	{ return mV->mvCallFunction(edPtr, CallFunctionIDs::GETAPPPROPCHECK, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0) != 0; }
+inline unsigned int mvGetAppPropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
+	{ return (unsigned int)mV->CallFunction(edPtr, CallFunctionIDs::GETAPPPROPCHECK, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
 
-inline bool mvGetFramePropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
-	{ return mV->mvCallFunction(edPtr, CallFunctionIDs::GETFRAMEPROPCHECK, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0) != 0; }
+inline unsigned int mvGetFramePropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID) \
+	{ return (unsigned int)mV->CallFunction(edPtr, CallFunctionIDs::GETFRAMEPROPCHECK, (LPARAM)nPropID, (LPARAM)0, (LPARAM)0); }
 
-inline void mvSetPropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID, bool nCheck) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::SETPROPCHECK, (LPARAM)nPropID, (LPARAM)nCheck, (LPARAM)0); }
+inline void mvSetPropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID, unsigned int nCheck) \
+	{ mV->CallFunction(edPtr, CallFunctionIDs::SETPROPCHECK, (LPARAM)nPropID, (LPARAM)nCheck, (LPARAM)0); }
 
-inline void mvSetAppPropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID, bool nCheck) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::SETAPPPROPCHECK, (LPARAM)nPropID, (LPARAM)nCheck, (LPARAM)0); }
+inline void mvSetAppPropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID, unsigned int nCheck) \
+	{ mV->CallFunction(edPtr, CallFunctionIDs::SETAPPPROPCHECK, (LPARAM)nPropID, (LPARAM)nCheck, (LPARAM)0); }
 
-inline void mvSetFramePropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID, bool nCheck) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::SETFRAMEPROPCHECK, (LPARAM)nPropID, (LPARAM)nCheck, (LPARAM)0); }
+inline void mvSetFramePropCheck(mv * mV, EDITDATA * edPtr, unsigned int nPropID, unsigned int nCheck) \
+	{ mV->CallFunction(edPtr, CallFunctionIDs::SETFRAMEPROPCHECK, (LPARAM)nPropID, (LPARAM)nCheck, (LPARAM)0); }
 
 // Forces a redraw of the object in the frame editor and updates its icon
 inline void mvInvalidateObject(mv * mV, EDITDATA * edPtr) \
-	{ mV->mvCallFunction(edPtr, CallFunctionIDs::INVALIDATEOBJECT, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
+	{ mV->CallFunction(edPtr, CallFunctionIDs::INVALIDATEOBJECT, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
 
 #endif // EditorBuild
 
 inline void * mvMalloc(mv * mV, int nSize) \
-	{ return (void *)mV->mvCallFunction(NULL, CallFunctionIDs::MALLOC, (LPARAM)nSize, (LPARAM)0, (LPARAM)0); }
+	{ return (void *)mV->CallFunction(NULL, CallFunctionIDs::MALLOC, (LPARAM)nSize, (LPARAM)0, (LPARAM)0); }
 
 inline void * mvCalloc(mv * mV, int nSize) \
-	{ return (void *)mV->mvCallFunction(NULL, CallFunctionIDs::CALLOC, (LPARAM)nSize, (LPARAM)0, (LPARAM)0); }
+	{ return (void *)mV->CallFunction(NULL, CallFunctionIDs::CALLOC, (LPARAM)nSize, (LPARAM)0, (LPARAM)0); }
 
 inline void * mvReAlloc(mv * mV, void * ptr, int nNewSize) \
-	{ return (void *)mV->mvCallFunction(NULL, CallFunctionIDs::REALLOC, (LPARAM)ptr, (LPARAM)nNewSize, (LPARAM)0); }
+	{ return (void *)mV->CallFunction(NULL, CallFunctionIDs::REALLOC, (LPARAM)ptr, (LPARAM)nNewSize, (LPARAM)0); }
 
 inline void mvFree(mv * mV, void * ptr) \
-	{ mV->mvCallFunction(NULL, CallFunctionIDs::FREE, (LPARAM)ptr, (LPARAM)0, (LPARAM)0); }
+	{ mV->CallFunction(NULL, CallFunctionIDs::FREE, (LPARAM)ptr, (LPARAM)0, (LPARAM)0); }
 
 inline void mvRecalcLayout(mv * mV) \
-	{ mV->mvCallFunction(NULL, CallFunctionIDs::RECALCLAYOUT, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
+	{ mV->CallFunction(NULL, CallFunctionIDs::RECALCLAYOUT, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
 
 inline CSoundManager* mvGetSoundMgr(mv * mV) \
-	{ mV->mvCallFunction(NULL, CallFunctionIDs::GETSOUNDMGR, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
+	{ mV->CallFunction(NULL, CallFunctionIDs::GETSOUNDMGR, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
 
 inline void mvCloseSoundMgr(mv * mV) \
-	{ mV->mvCallFunction(NULL, CallFunctionIDs::CLOSESOUNDMGR, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
+	{ mV->CallFunction(NULL, CallFunctionIDs::CLOSESOUNDMGR, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
 
 inline int mvGetNItems(mv * mV, EDITDATA * edPtr, const char * extName) \
-	{ return mV->mvCallFunction(edPtr, CallFunctionIDs::GETNITEMS, (LPARAM)extName, (LPARAM)0, (LPARAM)0); }
+	{ return mV->CallFunction(edPtr, CallFunctionIDs::GETNITEMS, (LPARAM)extName, (LPARAM)0, (LPARAM)0); }
 
 inline void * mvGetFirstItem(mv * mV, EDITDATA * edPtr, const char * extName) \
-	{ return (void *)mV->mvCallFunction(edPtr, CallFunctionIDs::GETNEXTITEM, (LPARAM)extName, (LPARAM)0, (LPARAM)0); }
+	{ return (void *)mV->CallFunction(edPtr, CallFunctionIDs::GETNEXTITEM, (LPARAM)extName, (LPARAM)0, (LPARAM)0); }
 
 inline void * mvGetNextItem(mv * mV, EDITDATA * edPtr, void * edPtr1, const char * extName) \
-	{ return (void *)mV->mvCallFunction(edPtr, CallFunctionIDs::GETNEXTITEM, (LPARAM)edPtr1, (LPARAM)extName, (LPARAM)0); }
-
-inline BOOL mvIsAndroidGradle(mv * mV, EDITDATA * edPtr) \
-	{ return mV->mvCallFunction(edPtr, CallFunctionIDs::ISGRADLE, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
+	{ return (void *)mV->CallFunction(edPtr, CallFunctionIDs::GETNEXTITEM, (LPARAM)edPtr1, (LPARAM)extName, (LPARAM)0); }
 
 #ifdef HWABETA
 
 inline BOOL mvCreateEffect(mv * mV, const char * pEffectName, LPINT pEffect, LPARAM* pEffectParam) \
-	{ return (BOOL)mV->mvCallFunction(NULL, CallFunctionIDs::CREATEEFFECT, (LPARAM)pEffectName, (LPARAM)pEffect, (LPARAM)pEffectParam); }
+	{ return (BOOL)mV->CallFunction(NULL, CallFunctionIDs::CREATEEFFECT, (LPARAM)pEffectName, (LPARAM)pEffect, (LPARAM)pEffectParam); }
 
 inline void mvDeleteEffect(mv * mV, int nEffect, LPARAM lEffectParam) \
-	{ mV->mvCallFunction(NULL, CallFunctionIDs::DELETEEFFECT, (LPARAM)nEffect, (LPARAM)lEffectParam, (LPARAM)0); }
+	{ mV->CallFunction(NULL, CallFunctionIDs::DELETEEFFECT, (LPARAM)nEffect, (LPARAM)lEffectParam, (LPARAM)0); }
 
 #endif // HWABETA
 
 inline BOOL mvCreateImageFromFileA(mv * mV, LPWORD pwImg, const char * pFilename, CreateImageFromFileInfo* pInfo) \
-	{ return (BOOL)mV->mvCallFunction(NULL, CallFunctionIDs::CREATEIMAGEFROMFILEA, (LPARAM)pwImg, (LPARAM)pFilename, (LPARAM)pInfo); }
+	{ return (BOOL)mV->CallFunction(NULL, CallFunctionIDs::CREATEIMAGEFROMFILEA, (LPARAM)pwImg, (LPARAM)pFilename, (LPARAM)pInfo); }
 
 inline BOOL mvCreateImageFromFileW(mv * mV, LPWORD pwImg, const wchar_t * pFilename, CreateImageFromFileInfo* pInfo) \
-	{ return (BOOL)mV->mvCallFunction(NULL, CallFunctionIDs::CREATEIMAGEFROMFILEW, (LPARAM)pwImg, (LPARAM)pFilename, (LPARAM)pInfo); }
+	{ return (BOOL)mV->CallFunction(NULL, CallFunctionIDs::CREATEIMAGEFROMFILEW, (LPARAM)pwImg, (LPARAM)pFilename, (LPARAM)pInfo); }
 
 inline void * mvNeedBackgroundAccess(mv * mV, CRunFrame* pFrame, BOOL bNeedAccess) \
-	{ return (void *)mV->mvCallFunction(NULL, CallFunctionIDs::NEEDBACKGROUNDACCESS, (LPARAM)pFrame, (LPARAM)bNeedAccess, (LPARAM)0); }
+	{ return (void *)mV->CallFunction(NULL, CallFunctionIDs::NEEDBACKGROUNDACCESS, (LPARAM)pFrame, (LPARAM)bNeedAccess, (LPARAM)0); }
 
 inline BOOL mvIsHWAVersion(mv * mV) \
-	{ return mV->mvCallFunction(NULL, CallFunctionIDs::ISHWA, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
+	{ return mV->CallFunction(NULL, CallFunctionIDs::ISHWA, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
 
 // Returns true if the runtime is Unicode. Will return true for ANSI extensions used by the Unicode runtime.
 inline BOOL mvIsUnicodeVersion(mv * mV) \
-	{ return mV->mvCallFunction(NULL, CallFunctionIDs::ISUNICODE, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
+	{ return mV->CallFunction(NULL, CallFunctionIDs::ISUNICODE, (LPARAM)0, (LPARAM)0, (LPARAM)0); }
 
 // Expects parameter of mV->mVEditApp
 // see https://github.com/clickteam-plugin/Surface/blob/master/General.cpp#L204
 inline BOOL mvIsUnicodeApp(mv * mV, void * pApp) \
-	{ return mV->mvCallFunction(NULL, CallFunctionIDs::ISUNICODEAPP, (LPARAM)pApp, (LPARAM)0, (LPARAM)0); }
+	{ return mV->CallFunction(NULL, CallFunctionIDs::ISUNICODEAPP, (LPARAM)pApp, (LPARAM)0, (LPARAM)0); }
 
 // Expects parameter of mV->mvEditApp
 // see https://github.com/clickteam-plugin/Surface/blob/master/General.cpp#L204
 inline int mvGetAppCodePage(mv * mV, void * pApp) \
-	{ return mV->mvCallFunction(NULL, CallFunctionIDs::GETAPPCODEPAGE, (LPARAM)pApp, (LPARAM)0, (LPARAM)0); }
-inline int mvEnterModalLoop(mv * mV) \
-	{ return (int)mV->mvCallFunction(NULL, CallFunctionIDs::ENTERMODALLOOP, 0, 0, 0); }
-
-inline int mvExitModalLoop(mv * mV) \
-	{ return (int)mV->mvCallFunction(NULL, CallFunctionIDs::EXITMODALLOOP, 0, 0, 0); }
-
-typedef struct CFMSG {
-	HWND    hwnd;
-	UINT    message;
-	WPARAM  wParam;
-	LPARAM  lParam;
-	UINT	options;
-} CFMSG;
-
-inline int mvHandleModalLoopMsg(mv * mV, CFMSG* pMsg) \
-	{ return (int)mV->mvCallFunction(NULL, CallFunctionIDs::HANDLEMODALLOOPMSG, (LPARAM)pMsg, 0, 0); }
+	{ return mV->CallFunction(NULL, CallFunctionIDs::GETAPPCODEPAGE, (LPARAM)pApp, (LPARAM)0, (LPARAM)0); }
 
 #ifdef _UNICODE
 	#define mvCreateImageFromFile	mvCreateImageFromFileW
@@ -5178,31 +4576,20 @@ enum class KGI : int {
 struct kpxFunc {
 	NO_DEFAULT_CTORS_OR_DTORS(kpxFunc);
 	HINSTANCE	kpxHInst;
-	FusionANSIWarning TCHAR * kpxName;
-	FusionANSIWarning TCHAR * kpxSubType;
+	TCHAR *		kpxName,
+		  *		kpxSubType;
 	void *		kpxUserData;
 
 	// See KGI:: above for int
-	DWORD (FusionAPI * kpxGetInfos) (int);
+	unsigned int (FusionAPI * kpxGetInfos) (int);
 	int  (FusionAPI * kpxLoadObject) (mv *, ObjectInfo *, unsigned char * , int);
 	void (FusionAPI * kpxUnloadObject) (mv *, unsigned char * , int);
 	void (FusionAPI * kpxUpdateFileNames) (mv *, TCHAR *, unsigned char * , void (FusionAPI *)(LPCTSTR, TCHAR *));
 	short(FusionAPI * kpxGetRunObjectInfos) (mv *, unsigned char * );
 	short(FusionAPI * kpxWindowProc) (unsigned char * , HWND, unsigned int, WPARAM, LPARAM);
 	int	 (FusionAPI * kpxEnumElts) (mv *, unsigned char * , ENUMELTPROC, ENUMELTPROC, LPARAM, LPARAM);
-	union {
-		// Old struct, pre-MMF2
-		struct {
-			int  (FusionAPI* kpxLoadData) (mv*, ObjectInfo*, unsigned char*, HFILE, unsigned int);
-			int  (FusionAPI* kpxUnloadData) (mv*, ObjectInfo*, unsigned char*);
-		} old;
-
-		// New struct, re-used in CF2.5 296.9+
-		struct {
-			int  (FusionAPI* kpxInitialize) (void*, int);
-			int  (FusionAPI* kpxFree) (void *);
-		} current;
-	};
+	int  (FusionAPI * kpxLoadData) (mv *, ObjectInfo *, unsigned char * , HFILE, unsigned int);		// Not used
+	int  (FusionAPI * kpxUnloadData) (mv *, ObjectInfo *, unsigned char *);					// Not used
 	void (FusionAPI * kpxStartApp) (mv *, CRunApp *);
 	void (FusionAPI * kpxEndApp) (mv *, CRunApp *);
 	void (FusionAPI * kpxStartFrame) (mv *, CRunApp *, int);
@@ -5221,9 +4608,9 @@ struct kpxFunc {
 struct MvxFnc {
 	NO_DEFAULT_CTORS_OR_DTORS(MvxFnc);
 	HINSTANCE	mvxHInst;
-	FusionANSIWarning TCHAR * mvxFileTitle;
+	TCHAR *		mvxFileTitle;
 
-	CMvt * (CALLBACK * mvxCreateMvt) (DWORD);
+	CMvt * (CALLBACK * mvxCreateMvt) (unsigned int);
 
 	#ifdef VITALIZE
 		BOOL	bValidated;
@@ -5251,7 +4638,7 @@ struct LevelObject {
 					OiParentHandle,	// HOI Parent
 					Layer,			// Layer
 					Type;
-	CSprite *		Spr[4];			// Sprite handles for backdrop objects from layers > 1
+	Sprite *		Spr[4];			// Sprite handles for backdrop objects from layers > 1
 };
 // typedef LO *LPLO;
 // typedef	LO *fpLevObj;
@@ -5273,14 +4660,13 @@ struct bkd2 {
 					colMode,
 					nLayer,
 					obstacleType;
-	CSprite*		pSpr[4];
+	Sprite*			pSpr[4];
 	unsigned int	inkEffect,
 					inkEffectParam;
-	void *			body;
 };
 // typedef bkd2 *LPBKD2;
 
-#define MAX_BKD2	(pCurFrame->m_maxObjects)
+#define MAX_BKD2	(curFrame.m_maxObjects)
 
 ///////////////////////////////////////////////
 //
@@ -5289,8 +4675,8 @@ struct bkd2 {
 struct RunFrameLayer
 {
 	NO_DEFAULT_CTORS_OR_DTORS(RunFrameLayer);
-	// Layer name
-	FusionANSIWarning TCHAR * pName;
+	// name
+	TCHAR *		pName;			// name
 
 	// Offset
 	int			x, y,			// Current offset
@@ -5320,8 +4706,6 @@ struct RunFrameLayer
 		unsigned int	dwEffect;
 		LPARAM			dwEffectParam;	// CEffectEx si extended
 	#endif // HWABETA
-	// CPArray, not sure when it was added in CF2.5
-    void *			m_loZones;
 
 	// Backup for restart
 	unsigned int	backUp_dwOptions;
@@ -5329,13 +4713,18 @@ struct RunFrameLayer
 					backUp_yCoef;
 	unsigned int	backUp_nBkdLOs,
 					backUp_nFirstLOIndex;
+
+	#ifdef HWABETA
+	//	unsigned int		backUp_dwEffect;		// A voir
+	//	LPARAM		backUp_dwEffectParam;
+	#endif // HWABETA
+
 };
-struct CTransition;
 
 // Object transition data
 struct objTransInfo {
 	NO_DEFAULT_CTORS_OR_DTORS(objTransInfo);
-	CTransition *	m_pTrans;				// Transition object
+	struct CTransition *	m_pTrans;				// Transition object
 	cSurface *		m_SfSave,				// Background surface
 			 *		m_SfDisplay,			// Working surface
 			 *		m_Sf1,					// Source surface
@@ -5365,7 +4754,6 @@ struct objTransInfo {
 #define	IPHONEFOPT_MULTITOUCH			0x8
 #define	IPHONEFOPT_SCREENLOCKING		0x10
 #define	IPHONEFOPT_IPHONEFRAMEIAD		0x20
-#define	IPHONEFOPT_JOYSTICK_DPAD		0x40
 #define JOYSTICK_NONE 0x0000
 #define JOYSTICK_TOUCH 0x1
 #define JOYSTICK_ACCELEROMETER 0x2
@@ -5374,17 +4762,11 @@ struct objTransInfo {
 
 struct CRunFrame {
 	NO_DEFAULT_CTORS_OR_DTORS(CRunFrame);
-
-	// Gets the frame name
-	_Notnull_ FusionANSIWarning const TCHAR * get_name();
-
-DarkEdifInternalAccessProtected:
-	friend Edif::Runtime;
 	// Header
 	FrameHeader			hdr;
 
-	// Frame name
-	FusionANSIWarning TCHAR * name;
+	// name
+	TCHAR *				name;
 
 	// Palette
 	LPLOGPALETTE		palette;
@@ -5468,15 +4850,14 @@ DarkEdifInternalAccessProtected:
 						PasteMask;
 
 	int					CurTempString;
-	// Not sure if this is always Fusion runtime native, or just a set of ptrs.
-	FusionANSIWarning  TCHAR * TempString[MAX_TEMPSTRING];
+	TCHAR *				TempString[MAX_TEMPSTRING];	// not used
 
 	// Other
 	cSurface *			SaveSurface;
 	int					EditWinWidth,	// Frame (not virtual) width
 						EditWinHeight;	// Frame (not virtual) height
 	unsigned int		ColMaskBits;
-	FusionANSIWarning TCHAR * demoFilePath;
+	TCHAR *				demoFilePath;
 	unsigned short		RandomSeed,
 						Free;							// Ignore - padding
 	unsigned int		MvtTimerBase;
@@ -5504,37 +4885,27 @@ DarkEdifInternalAccessProtected:
 // Binary files
 //
 struct CBinaryFile {
-	// Path stored in ccn file
-	FusionANSIWarning TCHAR Path[MAX_PATH];
-	// Path in temporary folder, if any
-	// Will not be valid in ANSI ext in Unicode runtime, due to Path offset prior.
-	FusionANSIWarning TCHAR * TempPath;
+	TCHAR			Path[MAX_PATH],	// path stored in ccn file
+		  *			TempPath;		// path in temporary folder, if any
+	unsigned int	FileSize,		// file size
+					FileOffset;		// file offset in EXE/CCN file
+	int				TempCount;		// usage count
 
-	// file size
-	// @remarks Still 32-bit in latest CF2.5 stock SDK
-	std::uint32_t FileSize;
-	union {
-		// MMF2 and early CF2.5
-		struct {
-			// file offset in EXE/CCN file
-			std::uint64_t FileOffset;
-			// usage count
-			int TempCount;
-		} MMF2;
-
-		// Likely added in CF2.5 build 292.02+, where CFile _Ex functions were added,
-		// but not confirmed.
-		struct {
-			// file offset in EXE/CCN file
-			std::uint64_t FileOffset;
-			// usage count
-			int TempCount;
-		} CF25_292_02;
-	};
-
-	// While this struct was defined with C++ ctors/dtors in original Fusion SDK, it is not used in any MMFS2 function,
-	// and creating new CBinaryFile isn't expected.
-	NO_DEFAULT_CTORS_OR_DTORS(CBinaryFile);
+	CBinaryFile() :
+		TempPath(NULL), FileSize(0), FileOffset(0), TempCount(0)
+	{
+		memset(Path, 0, MAX_PATH);
+	}
+	~CBinaryFile()
+	{
+		if (TempPath)
+		{
+			_tremove(TempPath);
+			free(TempPath);
+			TempPath = NULL;
+			TempCount = 0;
+		}
+	}
 };
 
 //////////////////////////////////////////////////////////////////////////////
@@ -5549,67 +4920,39 @@ struct CBinaryFile {
 
 struct CRunApp {
 	NO_DEFAULT_CTORS_OR_DTORS(CRunApp);
-	// Returns parent app if subapp, or null if not subapp
-	// Subapps can themselves have subapps, but it is uncommon
-	_Maybenull_ CRunAppMultiPlat* get_ParentApp();
-	// Returns number of Fusion frames
+	CRunApp* get_ParentApp();
 	std::size_t GetNumFusionFrames();
-	// Gets current Fusion frame number (0-based)
-	int get_nCurrentFrame();
-	// Gets frame pointer
-	CRunFrameMultiPlat * get_Frame();
-	// Gets application name
-	FusionANSIWarning const TCHAR * get_name();
-	// Gets application filepath - Windows only!
-	FusionANSIWarning const TCHAR * get_appFileName();
-	// Gets editor filepath - not available in Android
-	FusionANSIWarning const TCHAR * get_editorFileName();
-	// Gets original MFA filepath - not available in Android
-	FusionANSIWarning const TCHAR * get_targetFileName();
 
 DarkEdifInternalAccessProtected:
 	friend Edif::Runtime;
 	friend DarkEdif::FontInfoMultiPlat;
+	// Application info
+	AppMiniHeader	miniHdr;	 		// Version
+	AppHeader		hdr;				// General info
+	TCHAR *			name,				// name of the application
+		  *			appFileName,		// filename (temporary file in editor mode)
+		  *			editorFileName,		// filename of original .mfa file
+		  *			copyright,			// copyright
+		  *			aboutText;			// text to display in the About box
 
-	// Application version info
-	AppMiniHeader miniHdr;
-	// Application general info
-	AppHeader hdr;
-	// Application name
-	FusionANSIWarning TCHAR * name;
-	// filename (temporary file in editor mode)
-	FusionANSIWarning TCHAR* appFileName;
-	// filename of original .mfa file
-	FusionANSIWarning TCHAR * editorFileName;
-	// Fusion-app copyright
-	FusionANSIWarning TCHAR * copyright;
-	// text to display in the About box
-	FusionANSIWarning TCHAR * aboutText;
+	// File infos
+	TCHAR *			targetFileName;		// filename of original CCN/EXE file
+	TCHAR *			tempPath;			// Temporary directory for external files
+	HFILE			file;				// File handle - Yves confirmed it was opened with CreateFile, not fopen
+	unsigned int	startOffset;
 
-	// Filename of original CCN/EXE file
-	FusionANSIWarning TCHAR * targetFileName;
-	// Temporary directory for external files; edited to music files
-	FusionANSIWarning TCHAR * m_musTempPath;
-	// File handle - Yves confirmed it was opened with CreateFile, not fopen
-	HFILE file;
-	unsigned int startOffset;
+	// Help file
+	TCHAR *			doc;				// Help file pathname
 
-	// Fusion app help filepath
-	FusionANSIWarning TCHAR * doc;
+	// Icon
+	unsigned char *	icon16x16x8;		// = LPBITMAPINFOHEADER
+	HICON			hIcon16x16x8;		// Small icon for the main window
 
-	// Fusion app icon - documented as LPBITMAPINFOHEADER, but may be LPBITMAPINFO itself?
-	unsigned char* icon16x16x8;
-	// Small icon for the main window
-	HICON hIcon16x16x8;
-
-	// Menu handle
-	HMENU hRunMenu;
-	// Menu accelerators
-	unsigned char * accels;
-	// Menu texts (for ownerdraw menu)
-	FusionANSIWarning TCHAR * pMenuTexts;
-	// Images index used in the menu
-	unsigned char * pMenuImages;
+	// Menu
+	HMENU			hRunMenu;			// Menu
+	unsigned char * accels;				// Accelerators
+	TCHAR *			pMenuTexts;			// Menu texts (for ownerdraw menu)
+	unsigned char * pMenuImages;		// Images index used in the menu
 	MenuHdr *		pMenu;
 
 	// Frame offsets
@@ -5618,8 +4961,8 @@ DarkEdifInternalAccessProtected:
 	unsigned short *	frame_handle_to_index;		// Handle -> index table
 	unsigned int *		frameOffset;				// Frame offsets in the file
 
-	// Table of frame passwords
-	FusionANSIWarning TCHAR **	framePasswords;
+	// Frame passwords
+	TCHAR **			framePasswords;				// Table of frame passwords (TCHAR * [])
 
 	// Extensions
 	int				nbKpx;						// Number of extensions
@@ -5630,18 +4973,13 @@ DarkEdifInternalAccessProtected:
 	int				nbMvx;						// Number of movement extensions
 	MvxFnc *		mvxTable;					// DLL info
 
-	// Element bank file paths
-	FusionANSIWarning TCHAR * eltFileName[MAX_TABREF];
-	// Element bank handles
-	HFILE hfElt[MAX_TABREF];
+	// Elements
+	TCHAR *			eltFileName[MAX_TABREF];	// Element banks
+	HFILE			hfElt[MAX_TABREF];
 
-	// Not used in latest CF2.5
 	unsigned int	eltBaseOff;
 	unsigned short	nbEltOff[MAX_TABREF];		// Sizes of file offset tables
-	union {
-		std::uint32_t* adTabEltOff_MMF2[MAX_TABREF];	// File offsets of bank elements
-		std::uint64_t* adTabEltOff_CF25_292_02[MAX_TABREF];	// File offsets of bank elements
-	};
+	unsigned int * adTabEltOff[MAX_TABREF];	// File offsets of bank elements
 
 	unsigned short	 nbEltMemToDisk[MAX_TABREF];	// Size of elt cross-ref tables
 	unsigned short * EltMemToDisk[MAX_TABREF],		// Element memory index -> element disk index
@@ -5721,21 +5059,16 @@ DarkEdifInternalAccessProtected:
 		*			pScores;
 
 	// Global values (warning: not valid if sub-app and global values are shared)
-	// Default global value values
 	unsigned char * pGlobalValuesInit;
-	// Number of global values
-	int nGlobalValues;
+	int				nGlobalValues;				// Number of global values
 	CValueMultiPlat * pGlobalValues;			// Global values
-	unsigned char *	pFree;						// No longer used
-	// Global value names
-	unsigned char * pGlobalValueNames;
+	unsigned char *	pFree,						// No longer used
+				  *	pGlobalValueNames,
 
-	// Default global string values
-	unsigned char * pGlobalStringInit;
-	// Number of global strings
-	int nGlobalStrings;
-	// Global strings (warning: not valid if sub-app and global strings are shared)
-	FusionANSIWarning TCHAR ** pGlobalString;
+	// Global strings (warning: not valid if sub-app and global values are shared)
+				  *	pGlobalStringInit;			// Default global string values
+	int				nGlobalStrings;				// Number of global strings
+	TCHAR **		pGlobalString;				// Pointers to global strings
 	unsigned char * pGlobalStringNames;
 
 	// Global objects
@@ -5745,96 +5078,62 @@ DarkEdifInternalAccessProtected:
 	short			NConditions[7+32-1];		// NUMBER_OF_SYSTEM_OBJECTS + KPX_BASE - 1->0 base change
 
 	// External sound files
-	FusionANSIWarning TCHAR * pExtMusicFile;
+	TCHAR *			pExtMusicFile,
+		  *			pExtSampleFile[32];			// External sample file per channel
 
-	// Due to channel count changing, member offsets became questionable
-	struct Always {
-		// Added in MMF2 build 243
-		int	nInModalLoopCount;
-		// Added in MMF2 build 243
-		FusionANSIWarning TCHAR* pPlayerNames;
-		// Added in MMF2 build 243
-		unsigned int dwColorCache;
+	int				nInModalLoopCount;
+	TCHAR *			pPlayerNames;
+	unsigned int	dwColorCache;
 
-		// Added in MMF2 build 245
-		unsigned char* pVtz4Opt; // not used
-		unsigned int runFrameEditor; // Editor: set to current frame index when Run Frame
+	unsigned char * pVtz4Opt;					// not used
+	unsigned int	dwFree;						// not used
 
-		// Application load
-		FusionANSIWarning TCHAR* pLoadFilename;
-		unsigned int	saveVersion;
-		BOOL			bLoading;
+	// Application load
+	TCHAR *			pLoadFilename;
+	unsigned int	saveVersion;
+	BOOL			bLoading;
 
-		// Bluray
-		void* pBROpt;
+	// Bluray
+	void *			pBROpt;
 
-		// Build info
-		AppHeader2* pHdr2;
+	// Build info
+	AppHeader2 *	pHdr2;
 
-		// Code page
-		unsigned int dwCodePage;
-		bool bUnicodeAppFile;
-
-		// Effects used in the application
-		unsigned char* HWA_Effects;
-		// Secondary surface of the last frame, used in transitions
-		cSurface* HWA_OldSecondarySurface;
-		// At least one frame has a transition => always use a secondary surface in all the frames
-		bool HWA_AlwaysUseSecondarySurface;
-		// To show menu after switch from full screen to windowed mode
-		bool HWA_ShowWindowedMenu;
-		// To show the child window, otherwise it's not displayed...
-		int HWA_SubAppShowCount;
-
-		// Character encoding
-		DWORD charEncodingInput;
-		DWORD charEncodingOutput;
-
-		// List of temporary images (used by AddBackdrop)
-		UINT			nBkdImagesTemp;
-		LPBYTE			pBkdImagesTemp;
-
-		// Language ID
-		DWORD			dwLangID;
-		bool			bLocale;
-#if _MSC_VER >= 1300
-		_locale_t		locale;
-#else
-		LPVOID			locale;
-#endif
-
-		// Build 286: callback address for D3D OnLostDevice
-		LPVOID			pOnFrameLostDevice;
-
-		// Build 287: original editwin size for handling of GA_STRETCH from parent in sub-apps
-		//int m_parentInitEditWinWidth;
-		//int m_parentInitEditWinHeight;
-
-		// Build 289
-		bool m_bZBuffer;
+	// Code page
+	struct CRunApp_Unicode {
+		unsigned int	dwCodePage;
+		bool			bUnicodeAppFile;
 	};
 
-	union {
-		struct
-		{
-			// External sample file per channel
-			// 48 since CF2.5 build 292.02, including in non-CF2.5+ runtime
-			FusionANSIWarning TCHAR* pExtSampleFile[48];
-			Always Members;
-		} CF25_292_02;
+	#ifdef _UNICODE
+		CRunApp_Unicode codePage;
+	#endif
 
-		struct {
-			// External sample file per channel; 32 until CF2.5 build 292.02
-			FusionANSIWarning TCHAR* pExtSampleFile[32];
-			// Due to channel count changing, all the following member offsets are questionable.
-			Always Members;
-		} Earlier;
-	};
+	// Effects
+	#ifdef HWABETA
+		unsigned char * HWA_Effects;					// Effects used in the application
+		cSurface *		HWA_OldSecondarySurface;		// Secondary surface of the last frame, used in transitions
+		bool			HWA_AlwaysUseSecondarySurface,	// At least one frame has a transition => always use a secondary surface in all the frames
+						HWA_ShowWindowedMenu;			// To show menu after switch from full screen to windowed mode
+		int				HWA_SubAppShowCount;			// To show the child window, otherwise it's not displayed...
+	#endif // HWABETA
 };
 // typedef CRunApp*	fpRunApp;
 //#endif // mmf_master_header
 
 #define	KPX_MAGICNUMBER		200			// Magic number, used in Ext.rc
+
+#if 0
+// Dibs
+// ----
+typedef Appli void;
+unsigned long FusionAPI InitDibHeader(Appli *, int, int, int, BITMAPINFO *);
+void	FusionAPI FillDib(BITMAPINFO *, COLORREF);
+unsigned long	FusionAPI ImageToDib(Appli *, DWORD, DWORD, LPBYTE);
+unsigned long	FusionAPI DibToImage(Appli *, Image *, BITMAPINFOHEADER *);
+unsigned long	FusionAPI DibToImageEx(Appli *, Image *, BITMAPINFOHEADER *, COLORREF, DWORD);
+void	FusionAPI RemapDib(BITMAPINFO *, Appli *, LPBYTE);
+#endif
 
 //#include "StockSDKDefines.hpp"
 

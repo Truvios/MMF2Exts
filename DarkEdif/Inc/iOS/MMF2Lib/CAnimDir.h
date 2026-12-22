@@ -42,5 +42,3 @@
 -(void)enumElements:(id)enumImages;
 
 @end
-
-#import "CFile.h"

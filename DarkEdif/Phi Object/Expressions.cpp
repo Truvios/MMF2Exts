@@ -434,8 +434,8 @@ const TCHAR* Extension::GetAltStringsFromObjName(const TCHAR* objectName, int al
 		MakeError(_T("Delimiter cannot be blank. Use Newline$, \" \", etc."));
 		return Runtime.CopyString(_T("<ERROR>"));
 	}
-#if defined(_WIN32) && RuntimeBuild
-	bool isUnicode = mvIsUnicodeApp(Edif::SDK->mV, Edif::SDK->mV->mvRunApp);
+#ifdef _WIN32
+	bool isUnicode = mvIsUnicodeApp(Edif::SDK->mV, Edif::SDK->mV->RunApp);
 #else
 	constexpr bool isUnicode = true;
 #endif
@@ -686,15 +686,11 @@ int Extension::GetLoopedACLEntry_AccessMask()
 	return -1;
 }
 
+#include <signal.h>
 float Extension::TestParamsFunc(int a, float b, const TCHAR* c, float d, int e, float f, const TCHAR* g, int h, float i,
 	const TCHAR* j, int k, float l, const TCHAR* m, float n, int o, const TCHAR* p)
 {
-	// This function is used for testing DarkEdif A/C/E parameters are being passed correctly
-#ifdef _WIN32
-	__debugbreak(); // DebugBreak() requires system symbols
-#else
-	raise(SIGTRAP); // SIGTRAP will terminate process if no handler
-#endif
+	raise(SIGINT);
 	return a + b;
 }
 

@@ -198,7 +198,6 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 		LinkCondition(60, IsWebSocketHosting);
 		LinkCondition(61, IsClientOnChannel_ByChannelIDClientID);
 		LinkCondition(62, IsClientOnChannel_ByChannelIDClientName);
-		LinkCondition(63, OnNetworkChange);;
 	}
 	{
 		LinkExpression(0, Error);
@@ -259,8 +258,7 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	}
 
 #if EditorBuild
-	// Strangely, ext version is stuck at 2 at runtime. Is it reading it from Lacewing Server?
-	if (edPtr->eHeader.extSize < sizeof(EDITDATA))
+	if (edPtr->eHeader.extSize < sizeof(EDITDATA) || edPtr->eHeader.extVersion != Extension::Version)
 	{
 		DarkEdif::MsgBox::Error(_T("Property size mismatch"), _T("Properties are the wrong size (MFA size %lu, extension size %zu). "
 			"Please re-create the Lacewing Blue Server object in frame, "
@@ -355,79 +353,80 @@ Extension::Extension(const EDITDATA* const edPtr, void* const objCExtPtr, const 
 	else if (!edPtr->multiThreading)
 		Runtime.Rehandle();
 
+
 	// Set up Fusion debugger (it uses globals, so we have to do it after)
 	// The server could be hosting already if this Extension() is being run after a Fusion frame switch.
 	const auto hostingDebugItemReader = [](Extension *ext, std::tstring &writeTo) {
 		if (ext->Srv.hosting())
-			writeTo = _T("Port ") + std::to_tstring(ext->Srv.port());
+			writeTo = _T("Hosting: Port ") + std::to_tstring(ext->Srv.port());
 		else
-			writeTo = _T("Not hosting."sv);
+			writeTo = _T("Hosting: Not hosting."sv);
 	};
-	FusionDebugger.AddItemToDebugger(_T("Hosting: "sv), NULL, hostingDebugItemReader, NULL, 500, NULL);
+	FusionDebugger.AddItemToDebugger(hostingDebugItemReader, NULL, 500, NULL);
 
 	const auto hostingWebSocketDebugItemReader = [](Extension* ext, std::tstring& writeTo) {
 		if (ext->Srv.websocket->hosting() && ext->Srv.websocket->hosting_secure())
 		{
-			writeTo = _T("Hosting insecure port ") + std::to_tstring(ext->Srv.websocket->port());
+			writeTo = _T("WebSocket: Hosting insecure port ") + std::to_tstring(ext->Srv.websocket->port());
 			writeTo += _T(", secure "sv);
 			writeTo += std::to_tstring(ext->Srv.websocket->port_secure());
 		}
 		else if (ext->Srv.websocket->hosting())
-			writeTo = _T("Hosting insecure port "s) + std::to_tstring(ext->Srv.websocket->port());
+			writeTo = _T("WebSocket: Hosting insecure port "s) + std::to_tstring(ext->Srv.websocket->port());
 		else if (ext->Srv.websocket->hosting_secure())
-			writeTo = _T("Hosting secure port "s) + std::to_tstring(ext->Srv.websocket->port_secure());
+			writeTo = _T("WebSocket: Hosting secure port "s) + std::to_tstring(ext->Srv.websocket->port_secure());
 		else
-			writeTo = _T("Not hosting "sv);
+			writeTo = _T("WebSocket: Not hosting "sv);
 	};
-	FusionDebugger.AddItemToDebugger(_T("WebSocket: "sv), NULL, hostingWebSocketDebugItemReader, NULL, 500, NULL);
+	FusionDebugger.AddItemToDebugger(hostingWebSocketDebugItemReader, NULL, 500, NULL);
 
 	const auto clientCountDebugItemReader = [](Extension *ext, std::tstring &writeTo) {
 		if (ext->Srv.hosting() || ext->Srv.websocket->hosting() || ext->Srv.websocket->hosting_secure())
-			writeTo = std::to_tstring(ext->Srv.clientcount());
+			writeTo = _T("All client count: ") + std::to_tstring(ext->Srv.clientcount());
 		else
-			writeTo = _T("N/A"sv);
+			writeTo = _T("All client count: N/A"sv);
 	};
-	FusionDebugger.AddItemToDebugger(_T("All client count: "sv), NULL, clientCountDebugItemReader, NULL, 500, NULL);
+	FusionDebugger.AddItemToDebugger(clientCountDebugItemReader, NULL, 500, NULL);
 
 	const auto channelCountDebugItemReader = [](Extension *ext, std::tstring &writeTo) {
 		if (ext->Srv.hosting() || ext->Srv.websocket->hosting() || ext->Srv.websocket->hosting_secure())
-			writeTo = std::to_tstring(ext->Srv.channelcount());
+			writeTo = _T("All channel count: ") + std::to_tstring(ext->Srv.channelcount());
 		else
-			writeTo = _T("N/A"sv);
+			writeTo = _T("All channel count: N/A"sv);
 	};
-	FusionDebugger.AddItemToDebugger(_T("All channel count: "sv), NULL, channelCountDebugItemReader, NULL, 500, NULL);
+	FusionDebugger.AddItemToDebugger(channelCountDebugItemReader, NULL, 500, NULL);
 
 	const auto selChannelDebugItemReader = [](Extension *ext, std::tstring &writeTo) {
 		if (ext->selChannel)
-			writeTo =DarkEdif::UTF8ToTString(ext->selChannel->name());
+			writeTo = _T("Selected channel: ") + DarkEdif::UTF8ToTString(ext->selChannel->name());
 		else
-			writeTo = _T("(none)"sv);
+			writeTo = _T("Selected channel: (none)"sv);
 	};
-	FusionDebugger.AddItemToDebugger(_T("Selected channel: "sv), NULL, selChannelDebugItemReader, NULL, 100, NULL);
+	FusionDebugger.AddItemToDebugger(selChannelDebugItemReader, NULL, 100, NULL);
 
 	const auto selChannelNumClientsDebugItemReader = [](Extension *ext, std::tstring &writeTo) {
 		if (ext->selChannel)
-			writeTo = std::to_tstring(ext->selChannel->clientcount());
+			writeTo = _T("> Client count: ") + std::to_tstring(ext->selChannel->clientcount());
 		else
-			writeTo = _T("(no selected channel)"sv);
+			writeTo = _T("> Client count: (no selected channel)"sv);
 	};
-	FusionDebugger.AddItemToDebugger(_T("> Client count: "sv), NULL, selChannelNumClientsDebugItemReader, NULL, 100, NULL);
+	FusionDebugger.AddItemToDebugger(selChannelNumClientsDebugItemReader, NULL, 100, NULL);
 
 	const auto selClientDebugItemReader = [](Extension *ext, std::tstring &writeTo) {
 		if (ext->selClient)
-			writeTo = DarkEdif::UTF8ToTString(ext->selChannel->name());
+			writeTo = _T("Selected client: ") + DarkEdif::UTF8ToTString(ext->selChannel->name());
 		else
-			writeTo = _T("(none)"sv);
+			writeTo = _T("Selected client: (none)"sv);
 	};
-	FusionDebugger.AddItemToDebugger(_T("Selected client: "sv), NULL, selClientDebugItemReader, NULL, 100, NULL);
+	FusionDebugger.AddItemToDebugger(selClientDebugItemReader, NULL, 100, NULL);
 
 	const auto selClientNumChannelsDebugItemReader = [](Extension *ext, std::tstring &writeTo) {
 		if (ext->selClient)
-			writeTo = std::to_tstring(ext->selClient->channelcount());
+			writeTo = _T("> Channel count: ") + std::to_tstring(ext->selClient->channelcount());
 		else
-			writeTo = _T("(no selected client)"sv);
+			writeTo = _T("> Channel count: (no selected client)"sv);
 	};
-	FusionDebugger.AddItemToDebugger(_T("> Channel count: "sv), NULL, selClientNumChannelsDebugItemReader, NULL, 100, NULL);
+	FusionDebugger.AddItemToDebugger(selClientNumChannelsDebugItemReader, NULL, 100, NULL);
 }
 
 void Extension::LacewingLoopThread(Extension * ext)
@@ -551,18 +550,10 @@ Extension::GlobalInfo::GlobalInfo(Extension * e, const EDITDATA * const edPtr)
 
 	_server.setcodepointsallowedlist(lacewing::relayserver::codepointsallowlistindex::ClientNames, list);
 	_server.setcodepointsallowedlist(lacewing::relayserver::codepointsallowlistindex::ChannelNames, list);
-
-	if (!lw_network_change_sub(lw_true, Extension::GlobalInfo::Static_NetworkChanged, this))
-		CreateError("Couldn't subscribe extension to network change notifs. OnNetworkChange condition will not trigger if IP changes.");
 }
 
 Extension::GlobalInfo::~GlobalInfo() noexcept(false)
 {
-	// Globals is dying, so there's probably no ext to report this error to,
-	// and if this handler is called it's going to read bad memory.
-	if (!lw_network_change_sub(lw_false, Extension::GlobalInfo::Static_NetworkChanged, this))
-		LOGE(_T("Couldn't unsubscribe extension from network change notifs."));
-
 	if (!extsHoldingGlobals.empty())
 		assert(false && "GlobalInfo dtor called prematurely.");
 
@@ -636,7 +627,7 @@ void Extension::GlobalInfo::MarkAsPendingDelete()
 void Extension::eventpumpdeleter(lacewing::eventpump pump)
 {
 	LOGV(_T("" PROJECT_NAME " - pump deleting...\n"));
-	lacewing::eventpump_delete(pump);
+	lacewing::pump_delete(pump);
 	LOGV(_T("" PROJECT_NAME " - pump deleted.\n"));
 	_CrtCheckMemory();
 }
@@ -726,10 +717,6 @@ void Extension::GlobalInfo::AddEventF(bool twoEvents, int event1ID, int event2ID
 	newEvent2.InteractiveType = interactiveType;
 	newEvent2.channelCreate_Hidden = channelCreate_Hidden;
 	newEvent2.channelCreate_AutoClose = channelCreate_AutoClose;
-
-	// Extension::OnNetworkChange
-	if (event1ID == 63)
-		newEvent2.networkChanged.networkChangeType = (lw_network_change_type)subchannel;
 
 	lock.edif_lock(); // Needed before we access Extension
 
@@ -1117,11 +1104,6 @@ void Extension::GlobalInfo::ClearLocalData(std::shared_ptr<lacewing::relayserver
 {
 	channelLocal.erase(std::remove_if(channelLocal.begin(), channelLocal.end(),
 		[&](const auto &c) { return c.ptr == channel; }), channelLocal.end());
-}
-
-void Extension::GlobalInfo::Static_NetworkChanged(lw_network_change_type type, void* globals)
-{
-	((Extension::GlobalInfo*)globals)->AddEvent1(63, nullptr, nullptr, std::string_view(), type);
 }
 
 REFLAG Extension::Handle()

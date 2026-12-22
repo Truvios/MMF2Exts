@@ -718,7 +718,7 @@ void Extension::AutoGenerateExpressions()
 	if (numFuncVariantsToGenerate == 0)
 	{
 #ifdef _WIN32
-		const int build = (Edif::SDK->mV->mvGetVersion() & MMFBUILD_MASK);
+		const int build = (Edif::SDK->mV->GetVersion() & MMFBUILD_MASK);
 		const bool useMoreExpressions = DarkEdif::IsFusion25 &&
 			(build >= 295 || (build == 294 && getFusionSubBuild() >= 8));
 #else
@@ -773,66 +773,60 @@ void Extension::AutoGenerateExpressions()
 	}
 }
 
-#if EditorBuild
+#ifdef _WIN32
 void FusionAPI GetExpressionParam(mv* mV, short code, short param, TCHAR* strBuf, short maxLen)
 {
 #pragma DllExportHint
-
-	// Regular DarkEdif JSON expression handling
-	if (!Edif::IS_COMPATIBLE(mV))
-		return;
-
-	if ((size_t)code < lastNonDummyFunc)
-		return (void)Edif::ConvertAndCopyString(strBuf, CurLang["Expressions"sv][code]["Parameters"sv][param][1], maxLen);
-
-	// Dummy functions are inserted between the real JSON expressions, and the FuncXX expressions,
-	// allowing DarkScript to be extended without breaking backwards compatibility.
-	// As these aren't referenced in the expression menu, this func shouldn't be called; Fusion doesn't read param titles
-	// until the user inserts the expression via the expression menu.
-	if ((size_t)code <= lastNonFuncID)
+	if (Edif::IS_COMPATIBLE(mV))
 	{
-		DarkEdif::MsgBox::Error(_T("Shouldn't happen"), _T("Should never happen. Param requested for dummy function."));
-		return (void)Edif::ConvertAndCopyString(strBuf, "COUGH"sv, maxLen);
-	}
-
-	// Generated expression handling: we read from ExpressionInfos
-	// Currently Fusion doesn't actually have menus for all the expression possibilities, as that's 13k items or so,
-	// way beyond reasonable. But I may add some later.
-	const int funcID = code - lastNonFuncID - 1;
-	LOGV(_T("Outputting param %i for dynamic function, expression ID %i, funcID %i.\n"), param, code, funcID);
-
-	const ACEInfo& exp = *Edif::SDK->ExpressionInfos[code];
-	if (exp.NumOfParams < param + 1)
-	{
-		DarkEdif::MsgBox::Error(_T("Shouldn't happen"), _T("Param %i missing for function ID %i (expr ID %i)."), param, funcID, code);
-		Edif::ConvertAndCopyString(strBuf, "Wowie", maxLen);
-		return;
-	}
-
-	char ret[64];
-	switch (exp.Parameter[param].ep)
-	{
-	case ExpParams::Float: // also integer
-		if ((exp.FloatFlags & (1 << param)) != 0)
-			sprintf_s(ret, "Float%i", param + 1);
-		else // integer
+		if ((size_t)code < lastNonDummyFunc)
+			Edif::ConvertAndCopyString(strBuf, CurLang["Expressions"sv][code]["Parameters"sv][param][1], maxLen);
+		else if ((size_t)code <= lastNonFuncID)
 		{
-			// Repeat is always 2nd param if just Repeat
-			if (param == 1 && (funcID & Flags::Repeat) == Flags::Repeat)
-				sprintf_s(ret, "Number of runs (1+)");
-			else
-				sprintf_s(ret, "Integer%i", param + 1);
+			DarkEdif::MsgBox::Error(_T("Shouldn't happen"), _T("Should never happen. Param requested for dummy function."));
+			Edif::ConvertAndCopyString(strBuf, "COUGH"sv, maxLen);
 		}
-		Edif::ConvertAndCopyString(strBuf, ret, maxLen);
-		return;
-	case ExpParams::String:
-		// Param 0 (first param) is always function name; otherwise it's a string param
-		Edif::ConvertAndCopyString(strBuf, param == 0 ? "Function" : "String", maxLen);
-		return;
-	default:
-		// Unrecognised param type; as expression is either int, float, string, that's impossible
-		DarkEdif::MsgBox::Error(_T("Shouldn't happen"), _T("Param %i unrecognised for function ID %i (expr ID %i)."), param, funcID, code);
-		Edif::ConvertAndCopyString(strBuf, "Unrecog", maxLen);
+		else
+		{
+			int funcID = code - lastNonFuncID - 1;
+
+			LOGV(_T("Outputting param %i for dynamic function, expression ID %i, funcID %i.\n"), param, code, funcID);
+
+			ACEInfo& exp = *Edif::SDK->ExpressionInfos[code];
+			if (exp.NumOfParams < param + 1)
+			{
+				DarkEdif::MsgBox::Error(_T("Shouldn't happen"), _T("Param %i missing for function ID %i (expr ID %i)."), param, funcID, code);
+				Edif::ConvertAndCopyString(strBuf, "Wowie", maxLen);
+				return;
+			}
+
+			char ret[64];
+			switch (exp.Parameter[param].ep)
+			{
+			case ExpParams::Float: // also integer
+				if ((exp.FloatFlags & (1 << param)) != 0)
+					sprintf_s(ret, "Float%i", param + 1);
+				else // integer
+				{
+					// Repeat is always 2nd param if just Repeat
+					if (param == 1 && (funcID & Flags::Repeat) == Flags::Repeat)
+						sprintf_s(ret, "Number of runs (1+)");
+					else
+						sprintf_s(ret, "Integer%i", param + 1);
+				}
+				Edif::ConvertAndCopyString(strBuf, ret, maxLen);
+				return;
+			case ExpParams::String:
+				// Either function (param 0) or string
+				Edif::ConvertAndCopyString(strBuf, param == 0 ? "Function" : "String", maxLen);
+				return;
+			default:
+				DarkEdif::MsgBox::Error(_T("Shouldn't happen"), _T("Param %i unrecognised for function ID %i (expr ID %i)."), param, funcID, code);
+				Edif::ConvertAndCopyString(strBuf, "Unrecog", maxLen);
+				return;
+			}
+
+		}
 	}
 }
 
@@ -842,65 +836,59 @@ void FusionAPI GetExpressionTitle(mv* mV, short code, TCHAR* strBuf, short maxLe
 	if (!Edif::IS_COMPATIBLE(mV))
 		return;
 
-	// Regular DarkEdif JSON expression handling
 	if ((size_t)code < lastNonDummyFunc)
 	{
 		std::string Return(CurLang["Expressions"sv][code]["Title"sv]);
 		if (Return.back() != '(')
 			Return.push_back('(');
-		return (void)Edif::ConvertAndCopyString(strBuf, Return.c_str(), maxLen);
+		Edif::ConvertAndCopyString(strBuf, Return.c_str(), maxLen);
 	}
-
-	// Dummy functions are inserted between the real JSON expressions, and the FuncXX expressions,
-	// allowing DarkScript to be extended without breaking backwards compatibility.
-	// As these aren't referenced in the expression menu, this func shouldn't be called, but in case
-	// Fusion is pre-caching or something, we'll handle it.
-	if ((size_t)code <= lastNonFuncID)
-		return (void)Edif::ConvertAndCopyString(strBuf, "DummyFunc("sv, maxLen);
-
-	// Generated expression handling: these will actually be read by Fusion so when user types FuncXXX,
-	// we need a match.
-	// We read the details from ExpressionInfos, and a bit of math on the func ID to figure out DS func flags.
-	// For logic of ID -> flags/ret type/param types/param count, see the exp generation. It's basically modulus math.
-	const int origFuncID = code - lastNonFuncID - 1;
-
-	const ACEInfo& exp = *Edif::SDK->ExpressionInfos[code];
-	std::stringstream str;
-	if (origFuncID & Flags::KeepObjSelection)
-		str << 'K';
-	if (origFuncID & Flags::Repeat)
-		str << 'R';
-	if (exp.Flags.ef == ExpReturnType::Float)
-		str << 'F';
-	str << "Func"sv;
-
-	size_t i = 1; // func name is first paramater
-	if (origFuncID & Flags::Repeat)
-		++i; // skip repeat count parameter if present
-
-	for (; i < (size_t)exp.NumOfParams; ++i)
+	else if ((size_t)code <= lastNonFuncID)
 	{
-		if (exp.Parameter[i].ep == ExpParams::String)
-			str << 'S';
-		else if (exp.Parameter[i].ep == ExpParams::Float)
-		{
-			if ((exp.FloatFlags & (1 << i)) != 0)
-				str << 'F';
-			else // integer
-				str << 'I';
-		}
-		else
-		{
-			DarkEdif::MsgBox::Error(_T("GetExpressionTitle"), _T("Param %i unrecognised for function ID %i (expr ID %i)."), i, origFuncID, code);
-			str.str("UnrecognizedError"s);
-			str << code;
-			break;
-		}
+		Edif::ConvertAndCopyString(strBuf, "DummyFunc("sv, maxLen);
 	}
-	if (exp.Flags.ef == ExpReturnType::String)
-		str << '$';
-	str << '(';
-	Edif::ConvertAndCopyString(strBuf, str.str().c_str(), maxLen);
+	else
+	{
+		const int origFuncID = code - lastNonFuncID - 1;
+
+		ACEInfo& exp = *Edif::SDK->ExpressionInfos[code];
+		std::stringstream str;
+		if (origFuncID & Flags::KeepObjSelection)
+			str << 'K';
+		if (origFuncID & Flags::Repeat)
+			str << 'R';
+		if (exp.Flags.ef == ExpReturnType::Float)
+			str << 'F';
+		str << "Func"sv;
+
+		size_t i = 1; // func name is first paramater
+		if (origFuncID & Flags::Repeat)
+			++i; // skip repeat count parameter if present
+
+		for (; i < (size_t)exp.NumOfParams; ++i)
+		{
+			if (exp.Parameter[i].ep == ExpParams::String)
+				str << 'S';
+			else if (exp.Parameter[i].ep == ExpParams::Float)
+			{
+				if ((exp.FloatFlags & (1 << i)) != 0)
+					str << 'F';
+				else // integer
+					str << 'I';
+			}
+			else
+			{
+				DarkEdif::MsgBox::Error(_T("GetExpressionTitle"), _T("Param %i unrecognised for function ID %i (expr ID %i)."), i, origFuncID, code);
+				str.str("UnrecognizedError"s);
+				str << code;
+				break;
+			}
+		}
+		if (exp.Flags.ef == ExpReturnType::String)
+			str << '$';
+		str << '(';
+		Edif::ConvertAndCopyString(strBuf, str.str().c_str(), maxLen);
+	}
 }
 void FusionAPI GetExpressionString(mv* mV, short code, TCHAR* strPtr, short maxLen)
 {
@@ -910,7 +898,7 @@ void FusionAPI GetExpressionString(mv* mV, short code, TCHAR* strPtr, short maxL
 	GetExpressionTitle(mV, code, strPtr, maxLen);
 }
 
-#endif // EditorBuild
+#endif
 
 // Set in Edif.cpp for DARKSCRIPT_EXTENSION; needed to read the Action parameters.
 // Last action parameter is a FuncX expression, which when evaluated, will call VariableFunction()
@@ -1203,8 +1191,9 @@ long Extension::VariableFunction(const TCHAR* funcName, const ACEInfo& exp, long
 	}
 
 	// else Foreach or Delayed func
-	// ForEach.
-	if (Sub_IsActIDForeach(actID))
+	// ForEach
+	if (Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Foreach_Num) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Foreach_String))
 	{
 		if (foreachFuncToRun)
 			LOGE(_T("Possible crash! Foreach function is already set, but is being set again. Original foreach: \"%s\", current foreach: \"%s\"."), foreachFuncToRun->funcTemplate->name.c_str(), newFunc->funcTemplate->name.c_str());
@@ -1219,9 +1208,13 @@ long Extension::VariableFunction(const TCHAR* funcName, const ACEInfo& exp, long
 		newFunc->isVoidRun = true;
 		newFunc->runLocation = Sub_GetLocation(actID);
 		// actParameters[1] is being calculated right now by this call of VariableFunc.
+
 	}
-	// Delayed func.
-	else if (Sub_IsActIDDelayed(actID))
+	// Delayed func
+	else if (Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_Num_MS) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_String_MS) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_Num_Ticks) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_String_Ticks))
 	{
 		int firstRunDelayedFor = *(int*)&actParameters[0];
 		int numRepeats = *(int*)&actParameters[1];
@@ -1233,10 +1226,9 @@ long Extension::VariableFunction(const TCHAR* funcName, const ACEInfo& exp, long
 		delayFunc->keepAcrossFrames = keepIfFusionFrameChanged != 0;
 		delayFunc->numRepeats = numRepeats;
 		delayFunc->numUnitsUntilRun = delayBetweenRuns;
-		delayFunc->useTicks = actID == 25  || actID == 26; // Delayed_XX_Tick action variants
-		assert(Edif::SDK->ActionFunctions[25] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_Num_Ticks) &&
-			Edif::SDK->ActionFunctions[26] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_String_Ticks));
-
+		delayFunc->useTicks =
+			Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_Num_Ticks) ||
+			Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_String_Ticks);
 		if (delayFunc->useTicks)
 			delayFunc->runAtTick = curFrame + firstRunDelayedFor;
 		else
@@ -1341,7 +1333,8 @@ std::tstring Extension::Sub_GetLocation(int actID)
 		return _T("Unknown event"s);
 	}
 
-	if (Sub_IsActIDDummy(actID))
+	if (Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_ActionDummy_Num) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_ActionDummy_String))
 	{
 		// currently this overrides when a delayed funcA calls a non-delayed funcB which calls a non-delayed funcC.
 		//callerOrNull->funcToRun->level
@@ -1349,19 +1342,23 @@ std::tstring Extension::Sub_GetLocation(int actID)
 			<< GetActionIndex(this);
 		return str.str();
 	}
-	if (Sub_IsActIDForeach(actID))
+	if (Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Foreach_Num) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Foreach_String))
 	{
 		str << _T("DarkScript foreach action in Fusion event #"sv) << curFusionEvent << _T(", in "sv)
 			<< GetActionIndex(this);
 		return str.str();
 	}
-	if (Sub_IsActIDScript(actID))
+	if (Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Script))
 	{
 		str << _T("DarkScript scripting action in Fusion event #"sv) << curFusionEvent << _T(", in "sv)
 			<< GetActionIndex(this);
 		return str.str();
 	}
-	if (Sub_IsActIDDelayed(actID))
+	if (Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_Num_MS) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_Num_Ticks) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_String_MS) ||
+		Edif::SDK->ActionFunctions[actID] == Edif::MemberFunctionPointer(&Extension::RunFunction_Delayed_String_Ticks))
 	{
 		str << _T("DarkScript delayed function call, queued by "sv)
 			<< curDelayedFunc->fusionStartEvent.substr("DarkScript expression in "sv.size());

@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef __ANDROID__
-#error Included the wrong header for this OS
+#error Included the wrong header for this OS. Include MMFMasterHeader.h instead
 #endif
 
 // Cover up clang warnings about unused features we make available
@@ -15,66 +15,39 @@
 #include "../Shared/AllPlatformDefines.hpp"
 #include "../Shared/NonWindowsDefines.hpp"
 
-#include <asm-generic/posix_types.h>
+#include <asm-generic\posix_types.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include <iostream>
 #include <iomanip>
 #include <stddef.h>
-#include <dlfcn.h>
-#include <android/api-level.h>
-#include <jni.h>
 
+#define SUBSTRIFY(X) #X
+#define STRIFY(X) #X
+
+void Sleep(unsigned int milliseconds);
 #define _CrtCheckMemory() /* no op */
 
 #include <signal.h>
 #include <map>
 
-// C extern linkage, and explicitly set to export the function
 #define ProjectFunc extern "C" JNIEXPORT
-// Fusion library on Android is not used; even if it was, it's not usual to change calling convention in Android
 #define FusionAPI /* no declarator */
 #include <fcntl.h>
 #include <errno.h>
+#include <jni.h>
 #include <unistd.h>
 #include <sys/resource.h>
 #include <android/log.h>
 #include <math.h>
 #include <optional>
 
+// Note: doesn't use underlying_type due to incompatibility with one of the Android C++ STL libraries (stlport_static).
+
 typedef unsigned short ushort;
 typedef unsigned int uint;
 
-// JNIEnv with a FindClass that works on Android apps, used for C++ to Java access via JNI
-// https://docs.oracle.com/en/java/javase/11/docs/specs/jni/functions.html
-struct DE_JNIEnv : _JNIEnv {
-	/** This function returns a local ref of Java class (jclass) by name.
-	 * The expected class format is / delimited, and does not include L ; around it.
-	 * In debug builds, this is fatal if bad format.
-	 * @param name Class name, e.g. "java/lang/String", "Runtime/CRunMy_Extension", "android/app/AlarmManager"
-	 * @return Local jclass ref, or NULL if a pending Java exception (e.g. ClassNotFoundException).
-	 * @remarks By default, native-spawned threads use the system class loader, not app-context class loader.
-	 * So base Java classes and base Android system Java classes will be available,
-	 * but not our specific apk's classes, so we wouldn't have access to Fusion app classes or our ext.
-	 * https://developer.android.com/ndk/guides/jni-tips#faq:-why-didnt-findclass-find-my-class
-	 * https://developer.android.com/ndk/guides/jni-tips#native_libraries:~:text=The%20system%20class%20loader%20does%20not%20know
-	 * So DE_JNIEnv overrides FindClass by using cached main thread's class loader directly.
-	 * As FindClass is non-virtual, we can't use override/final keyword. */
-	jclass FindClass(const char* name);
-
-	/** DefineClass is not available in Android OS.
-	 * @remarks https://developer.android.com/ndk/guides/jni-tips#unsupported-featuresbackwards-compatibility */
-	[[deprecated("Not available in Android!")]]
-	jclass DefineClass(const char* name, jobject loader, const jbyte* buf, jsize bufLen);
-};
-
-// JNIEnv, used for C++ to Java access via JNI
-// https://docs.oracle.com/en/java/javase/11/docs/specs/jni/functions.html
-// Main thread's threadEnv is inited in JNI_OnLoad().
-// If this is null for your thread, call ext->Runtime.AttachJVMAccessForThisThread(), and detach when done.
-extern thread_local DE_JNIEnv* threadEnv;
-
-// Java VM; ext devs shouldn't access this, see threadEnv comments
+// Do not use everywhere! JNIEnv * are thread-specific. Use Edif::Runtime JNI functions to get a thread-local one.
+extern JNIEnv * mainThreadJNIEnv;
 extern JavaVM * global_vm;
 
 struct CTransition;
@@ -208,23 +181,22 @@ enum_class_is_a_bitmask(EventGroupFlags);
 jstring CStrToJStr(const char* u8str);
 // Converts std::thread::id to a std::string
 std::string ThreadIDToStr(std::thread::id);
-// Gets and returns a Java Exception. Requires that there is one. Clears the exception.
+
+extern thread_local JNIEnv* threadEnv;
+// Gets and returns a Java Exception. Pre-supposes there is one. Clears the exception.
 std::string GetJavaExceptionStr();
 
 // JNI global ref wrapper for Java objects. You risk your jobject/jclass expiring without use of this.
-extern const char* const globalToMonitor[1];
+extern const char* globalToMonitor[1];
 template<class T>
 struct global {
 	static_assert(std::is_pointer<T>::value, "Must be a pointer!");
-	static_assert(std::is_base_of_v<_jobject, std::remove_pointer_t<T>>, "Must be jobject or a derived lass!");
 	T ref;
 	const char * name;
 	bool monitor = false;
-	global(const global<T>& p) = delete;
-	global<T>& operator=(const global<T>& p) = delete;
+	global(global<T> &p) = delete;
 
-	// Releases this object, returning the ref for storing in the caller's global
-	[[nodiscard]] global<T> swap_out() noexcept {
+	global<T> swap_out() noexcept {
 #if _DEBUG
 		if (std::is_same_v<jobject, T> && ref && threadEnv->GetObjectRefType(ref) == 0)
 		{
@@ -232,14 +204,18 @@ struct global {
 			raise(SIGTRAP);
 		}
 #endif
-		// Don't call global(jobject, name) ctor, as that will pass ref to NewGlobalRef again
-		global<T> newObj;
-		newObj.name = this->name;
-		newObj.monitor = this->monitor;
-		newObj.ref = this->ref;
+		if (ref == nullptr)
+		{
+			global<T> newO2;
+			newO2.name = this->name;
+			newO2.monitor = this->monitor;
+			return std::move(newO2);
+		}
+		global<T> newO(this->ref, this->name);
+		newO.monitor = this->monitor;
 		this->ref = nullptr;
 		this->name = "unset [swapped out]";
-		return std::move(newObj);
+		return std::move(newO);
 	}
 	global<T> & operator= (global<T> && p) noexcept {
 		if (std::is_same_v<jobject, T> && p.ref && threadEnv->GetObjectRefType(p.ref) == 0)
@@ -247,20 +223,6 @@ struct global {
 			LOGE("Invalid global ref at %p \"%s\" was moved!\n", this, name);
 			raise(SIGTRAP);
 		}
-
-		// Phi note: We're not expecting to overwrite a ref with another.
-		// Generally a JNI ref expires, then later is re-assigned, as two separate ops.
-		// Combining them with one op, discarding a ref for another,
-		// suggests the expiry already happened and wasn't marked at the time,
-		// or that we're treating a set of refs (e.g. an array) as global when local refs would be a better fit.
-		// I've made this non-fatal as we can cleanly free the original, but it's likely a design error.
-		if (ref)
-		{
-			LOGE("Overwriting a global ref! Holder %p \"%s\" ref %p was moved into and overwrote holder %p \"%s\" ref %p! The overwritten one will be freed.\n",
-				&p, p.name, p.ref, this, name, ref);
-			threadEnv->DeleteGlobalRef(ref);
-		}
-
 		this->ref = p.ref;
 		this->name = p.name;
 		this->monitor = p.monitor;
@@ -275,7 +237,7 @@ struct global {
 
 	global(T p, const char * name) {
 		this->name = name;
-#if (DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_DEBUG)
+#if (DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_VERBOSE)
 		// Check ref names to monitor
 		for (std::size_t i = 0; i < std::size(globalToMonitor); ++i) {
 			if (globalToMonitor[i] && !strcmp(globalToMonitor[i], name)) {
@@ -313,12 +275,12 @@ struct global {
 	}
 	operator const T() const {
 		if (ref == NULL) {
-			LOGE("null global ref at %p \"%s\" was used!\n", this, name);
+			LOGE("null global ref at %p \"%s\" was copied!\n", this, name);
 			raise(SIGTRAP);
 		}
+#if _DEBUG
 		if (monitor)
 			LOGD("Monitored global ref at %p \"%s\" was used.\n", this, name);
-#if _DEBUG
 		if (std::is_same_v<jobject, T> && ref && threadEnv->GetObjectRefType(ref) == 0)
 		{
 			LOGE("Invalid global ref at %p \"%s\" was used!\n", this, name);
@@ -347,7 +309,6 @@ struct global {
 		}
 	}
 private:
-	// Only called in swap_out()
 	global(global<T>&& p) noexcept {
 #if _DEBUG
 		if (std::is_same_v<jobject, T> && p.ref && threadEnv->GetObjectRefType(p.ref) == 0)
@@ -637,45 +598,34 @@ protected:
 	global<jclass> meClass;
 	Edif::Runtime* runtime;
 };
-struct CRunFrameMultiPlat {
-	NO_DEFAULT_CTORS(CRunFrameMultiPlat);
+struct CRunFrame {
+	NO_DEFAULT_CTORS(CRunFrame);
 
 	CEventProgram* get_eventProgram();
-	const TCHAR * get_name();
 
-	CRunFrameMultiPlat(jobject app, Edif::Runtime* runtime);
 protected:
 	friend class Edif::Runtime;
 	friend struct RunHeader;
-	std::string frameName;
-
-	global<jobject> me;
-	global<jclass> meClass;
 	Edif::Runtime* runtime;
+	jobject me;
 };
 
 
 struct CRunAppMultiPlat {
 	NO_DEFAULT_CTORS(CRunAppMultiPlat);
 	int get_nCurrentFrame();
-	CRunFrameMultiPlat * get_Frame();
+	CRunFrame* get_Frame();
 	CRunAppMultiPlat * get_ParentApp();
 	std::size_t GetNumFusionFrames();
-	const TCHAR * get_name();
-	const TCHAR * get_appFileName();
-	const TCHAR * get_editorFileName();
-	const TCHAR * get_targetFileName();
 
 	CRunAppMultiPlat(jobject app, Edif::Runtime * runtime);
 protected:
 	friend class Edif::Runtime;
 	friend struct RunHeader;
 	friend DarkEdif::Surface;
-	std::unique_ptr<CRunFrameMultiPlat> frame;
+	std::unique_ptr<CRunFrame> frame;
 	std::optional<int> nCurrentFrame;
 	std::size_t numTotalFrames = 0; // 0 if unset
-	std::uint16_t currentFrame = 0; // 0 if unset, 1+ if set
-	std::string appName; // Blank if unset
 	std::unique_ptr<CRunAppMultiPlat> parentApp;
 	bool parentAppIsNull = false;
 	global<jobject> me;
@@ -730,7 +680,7 @@ struct RunHeader {
 
 	objInfoList * GetOIListByIndex(std::size_t index);
 	short GetOIListIndexFromOi(const short oi);
-	qualToOi * GetQualToOiListByOffset(std::size_t offset);
+	qualToOi * GetQualToOiListByOffset(std::size_t index);
 	RunObjectMultiPlatPtr GetObjectListOblOffsetByIndex(std::size_t index);
 	EventGroupFlags GetEVGFlags();
 	CRunAppMultiPlat* get_App();
@@ -1062,16 +1012,24 @@ protected:
 #define MMFVERSION_20		0x02000000		// MMF 2.0
 #define	MMF_CURRENTVERSION	MMFVERSION_20
 
-struct mv; // never used in Android, but we make an empty define to keep func signatures
+// WARNING: Android has a complete mismatch with actual SDK mV.
+struct mv {
+	//void * ReAllocEditData(EDITDATA * edPTr, unsigned int dwNewSize);
+	//void InvalidateObject();
+};
 
-// Call via JNIExceptionCheck(). If a Java exception is pending, logs with fatal intensity and does not return to caller.
+static int globalCount;
+
+#define JAVACHKNULL(x) x; \
+	if (threadEnv->ExceptionCheck()) { \
+		std::string s = GetJavaExceptionStr(); \
+		LOGE("Dead in %s, %i: %s.\n", __PRETTY_FUNCTION__, __LINE__, s.c_str()); \
+	}
+
 void Indirect_JNIExceptionCheck(const char * file, const char * func, int line);
 #ifdef _DEBUG
-	// If a Java exception is pending, logs with fatal intensity and does not return to caller.
 	#define JNIExceptionCheck() Indirect_JNIExceptionCheck(__FILE__, __FUNCTION__, __LINE__)
 #else
-	// If a Java exception is pending, logs with fatal intensity and does not return to caller.
-	// Disabled in current project config (not a Debug build).
 	#define JNIExceptionCheck() (void)0
 #endif
 
@@ -1080,6 +1038,7 @@ struct ExpressionManager_Android;
 
 const int REFLAG_DISPLAY = 1;
 const int REFLAG_ONESHOT = 2;
+
 
 // Defined in DarkEdif.cpp with ASM instructions to embed the binary.
 extern char darkExtJSON[];

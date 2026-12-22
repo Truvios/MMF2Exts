@@ -16,7 +16,7 @@ namespace DarkEdif
 // The idea is we avoid the ext dev using cSurface directly.
 #define SURFACE_MULTI_PLAT_INCLUDING_WINSURF
 #include "Windows/WindowsSurface.hpp"
-#endif // _WIN32
+#endif
 
 #include "DarkEdif.hpp"
 #undef SURFACE_MULTI_PLAT_INCLUDING_WINSURF
@@ -27,7 +27,7 @@ namespace DarkEdif
 #endif
 
 #ifdef __APPLE__
-#import <MMF2Lib/CRenderToTexture.h>
+#import "MMF2Lib/CRenderToTexture.h"
 #endif
 
 struct ForbiddenInternals;
@@ -204,6 +204,8 @@ namespace DarkEdif
 		}
 		Holder(C* clazz, T ptr, void (deleter)(C*,T)) :
 			clazz(clazz), ptr(ptr), deleter(deleter) { }
+		Holder(Holder&&) = delete;
+		Holder(Holder&) = delete;
 		Holder(const Holder&&) = delete;
 		Holder(const Holder&) = delete;
 		~Holder() {
@@ -369,13 +371,11 @@ namespace DarkEdif
 		//global<jobject> paint;
 		//global<jclass> paintClass;
 	public:
-	#elif defined(__APPLE__)
+	#else // apple
 		// Raw pixels, size and clip rectangle
 		CRenderToTexture* bmp = nullptr;
 		// Data around an image, can wrap a bmp and collision masks
 		//CImage* img;
-	#else
-		#error Unexpected platform
 	#endif
 		/** Updates screen display manually. Runtime does not auto-redraw in some display modes.
 		 * @param zone If NULL or not specified, the whole surface. */
@@ -475,8 +475,10 @@ namespace DarkEdif
 		// Copying and moving surfaces is explicitly disallowed, as it's unclear
 		// if you want to copy the entire underlying memory, and allows edge cases
 		// of copying when a buffer is locked.
+		Surface(Surface&) = delete;
 		Surface(const Surface&) = delete;
 		Surface(Surface&&) = delete;
+		Surface(const Surface&&) = delete;
 		~Surface();
 
 		bool wasaltered = false;

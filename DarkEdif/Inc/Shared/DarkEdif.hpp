@@ -63,15 +63,12 @@ namespace Edif {
 	bool CreateNewActionInfo();
 	bool CreateNewConditionInfo();
 	bool CreateNewExpressionInfo();
-#if EditorBuild
-	// Checks current Fusion is compatible with your extension's intended version (e.g. Dev, Std). Editor-only.
 	bool IS_COMPATIBLE(mv* mV);
-#endif
 }
 
 namespace DarkEdif {
 
-	// SDK version and changes are documented in repo/DarkEdif/- MFAs and documentation/DarkEdif changelog.md
+	// SDK version and changes are documented in repo/DarkEdif/#MFAs and documentation/DarkEdif changelog.md
 	static const int SDKVersion = 20;
 #if EditorBuild
 
@@ -126,57 +123,45 @@ namespace DarkEdif {
 				return userSuppliedName &&
 					(userSuppliedName == testAgainst || !strcmp(userSuppliedName, testAgainst));
 			}
-			// Used for both int and text based types; prefix is inserted in display before the value
 			const bool isInt;
-			const std::tstring prefix;
-			// Backing data
-			int cachedInt = -1;
+			int cachedInt;
 			std::tstring cachedText;
-
-			// If false, when Fusion requests an edit, Runtime.EditText/Int is called,
-			// then if OK is pressed, writer function is passed new variable to inspect.
-			// If true, the dialog is skipped and writer function is called directly.
-			bool writerFuncHasOwnDialog = false;
 
 			std::uint64_t refreshMS;
 			std::uint64_t nextRefreshTime;
-			const char * const userSuppliedName;
+			const char *userSuppliedName;
 
-			int (*intReadFromExt)(Extension *const ext) = nullptr;
-			bool (*intStoreDataToExt)(Extension *const ext, int &newValue) = nullptr;
-			void (*textReadFromExt)(Extension *const ext, std::tstring &writeTo) = nullptr;
-			bool (*textStoreDataToExt)(Extension *const ext, std::tstring &newValue) = nullptr;
+			int (*intReadFromExt)(Extension *const ext);
+			bool (*intStoreDataToExt)(Extension *const ext, int newValue);
+			void (*textReadFromExt)(Extension *const ext, std::tstring &writeTo);
+			bool (*textStoreDataToExt)(Extension *const ext, std::tstring &newValue);
 
-			// Ctors are inline as they are only used by one func
-			inline DebugItem(const std::tstring_view prefix, const int initialInt,
-				decltype(intReadFromExt) reader, decltype(intStoreDataToExt) editor,
-				std::size_t refreshMS, const char *userSuppliedName) :
-				isInt(true), prefix(prefix),
-				cachedInt(initialInt), refreshMS(refreshMS), userSuppliedName(userSuppliedName),
-				intReadFromExt(reader), intStoreDataToExt(editor)
+			DebugItem(decltype(intReadFromExt) reader, decltype(intStoreDataToExt) editor,
+				size_t refreshMS, const char *userSuppliedName) :
+				isInt(true), refreshMS(refreshMS), userSuppliedName(userSuppliedName),
+				cachedInt(-1), intReadFromExt(reader), intStoreDataToExt(editor),
+				textReadFromExt(NULL), textStoreDataToExt(NULL)
 			{
-				cachedText.reserve(DB_BUFFERSIZE);
-				cachedText = this->prefix + std::to_tstring(initialInt);
+				cachedText.resize(30);
+				_itot_s(cachedInt, cachedText.data(), cachedText.size(), 10);
 				nextRefreshTime = refreshMS ? GetTickCount64() + refreshMS : -1;
 			}
-			inline DebugItem(const std::tstring_view prefix, const TCHAR * initialText,
-				decltype(textReadFromExt) reader, decltype(textStoreDataToExt) editor,
-				std::size_t refreshMS, const char *userSuppliedName) :
-				isInt(false), prefix(prefix), refreshMS(refreshMS), userSuppliedName(userSuppliedName),
+			DebugItem(decltype(textReadFromExt) reader, decltype(textStoreDataToExt) editor,
+				size_t refreshMS, const char *userSuppliedName) :
+				isInt(false), refreshMS(refreshMS), userSuppliedName(userSuppliedName),
+				cachedInt(-1), intReadFromExt(NULL), intStoreDataToExt(NULL),
 				textReadFromExt(reader), textStoreDataToExt(editor)
 			{
+				cachedText.reserve(256);
 				nextRefreshTime = refreshMS ? GetTickCount64() + refreshMS : -1;
-				cachedText = prefix;
-				if (initialText && initialText[0])
-					ClipText(*this, initialText, false);
-				cachedText.reserve(prefix.size() + DB_BUFFERSIZE);
 			}
-		public:
-			// Explicitly not copiable
-			DebugItem(const DebugItem&) = delete;
-			// Explicitly moveable - moves are done by std::vector adding
-			DebugItem(DebugItem&&) = default;
-			//DebugItem(const DebugItem&&) = delete;
+
+			// Run when user has finished editing.
+			void EditDone(Extension *ext, const TCHAR *newText, size_t newTextSize) {
+				if (isInt ? (bool)intStoreDataToExt : (bool)textStoreDataToExt)
+					throw std::exception("Not an editable property.");
+				cachedText = std::tstring_view(newText, newTextSize);
+			}
 		};
 
 	protected:
@@ -184,199 +169,76 @@ namespace DarkEdif {
 		Extension *const ext;
 		std::vector<DebugItem> debugItems;
 		std::vector<std::uint16_t> debugItemIDs;
-
-		// CF2.5+ text box used by debugger
-		static HWND CF25PlusEditBoxHandle;
-		static bool CF25PlusEditBoxHandleSearched;
-
-		// For internal use, not ext devs
 		void StartEditForItemID(int debugItemID);
-		// For internal use, not ext devs
 		std::uint16_t * GetDebugTree();
-		// For internal use, not ext devs
 		void GetDebugItemFromCacheOrExt(TCHAR *writeTo, int debugItemID);
-		// Clips text and inserts ellipsis, for internal use
-		static void ClipText(DebugItem& di, std::tstring newText, bool fromUserInput = true);
 #endif // EditorBuild
 
 	public:
 
 		/** Adds textual property to Fusion debugger display.
-		 * @param prefix			 The text to prefix the int value with; for example, _T("Value: "sv)
-		 * @param initialText		 Initial text of this item. If NULL, reader func will be called.
 		 * @param getLatestFromExt	 Pointer to function to read the current text from your code. Null if it never changes.
 		 * @param saveUserInputToExt Pointer to function to run if user submits a new value via Fusion debugger.
 		 *							 Null if you want it uneditable. Return true if edit was accepted by your ext.
 		 * @param refreshMS			 Milliseconds before getLatestFromExt() should be called again to update the cached text.
-		 *							 If 0, will call every time Fusion requests the value (slow).
-		 * @param userSuppliedName	 The property name, case-sensitive. Null is allowed if your code will not manually edit.
-		*/
-		void AddItemToDebugger(
-			const std::tstring_view prefix,
-			const TCHAR * initialText,
-			void (*getLatestFromExt)(Extension *const ext, std::tstring &writeTo),
-			bool (*saveUserInputToExt)(Extension *const ext, std::tstring &newValue),
-			std::size_t refreshMS,
-			const char *userSuppliedName = nullptr
-		);
-
-		/** Adds integer property to Fusion debugger display.
-		 * @param prefix			 The text to prefix the int value with; for example, _T("Value: "sv)
-		 * @param initialInt		 The initial value of this item.
-		 * @param getLatestFromExt	 Pointer to function to read the current text from your code. Null if it never changes.
-		 * @param saveUserInputToExt Pointer to function to run if user submits a new value via Fusion debugger.
-		 *							 Null if you want it uneditable. Return true if edit was accepted by your ext.
-		 * @param refreshMS			 Milliseconds before getLatestFromExt() should be called again to update the cached int.
-		 *							 If 0, will call every time Fusion requests the value (slow).
 		 * @param userSuppliedName	 The property name, case-sensitive. Null is allowed if property is not removable.
 		*/
 		void AddItemToDebugger(
-			const std::tstring_view prefix,
-			const int initialInt,
+			// Supply NULL if it will not ever change.
+			void (*getLatestFromExt)(Extension *const ext, std::tstring &writeTo),
+			// Supply NULL if not editable. In function, return true if cache should be updated, false if edit attempt was not accepted.
+			bool (*saveUserInputToExt)(Extension *const ext, std::tstring &newValue),
+			// Supply 0 if no caching should be used, otherwise will re-call reader().
+			size_t refreshMS,
+			// Supply NULL if not removable. Case-sensitive name, used for removing from Fusion debugger if needed.
+			const char *userSuppliedName
+		);
+
+		/** Adds integer property to Fusion debugger display.
+		 * @param getLatestFromExt	 Pointer to function to read the current text from your code. Null if it never changes.
+		 * @param saveUserInputToExt Pointer to function to run if user submits a new value via Fusion debugger.
+		 *							 Null if you want it uneditable. Return true if edit was accepted by your ext.
+		 * @param refreshMS			 Milliseconds before getLatestFromExt() should be called again to update the cached text.
+		 * @param userSuppliedName	 The property name, case-sensitive. Null is allowed if property is not removable.
+		*/
+		void AddItemToDebugger(
+			// Supply NULL if it will not ever change.
 			int (*getLatestFromExt)(Extension *const ext),
-			bool (*saveUserInputToExt)(Extension *const ext, int &newValue),
-			std::size_t refreshMS,
-			const char *userSuppliedName = nullptr
+			// Supply NULL if not editable. In function, return true if cache should be updated, false if edit attempt was not
+			bool (*saveUserInputToExt)(Extension *const ext, int newValue),
+			// Supply 0 if no caching should be used, otherwise will re-call reader() every time Fusion requests.
+			size_t refreshMS,
+			// Supply NULL if not removable. Case-sensitive name, used for removing from Fusion debugger if needed.
+			const char *userSuppliedName
 		);
 
 		// Updates the debug item with the given name from the Fusion debugger.
-		// If name is not found, no error is made.
-		void UpdateItemInDebugger(const char *userSuppliedName, const std::tstring_view & newText);
-		// Updates the debug item with the given name from the Fusion debugger.
-		// If name is not found, no error is made.
+		void UpdateItemInDebugger(const char *userSuppliedName, const TCHAR *newText);
 		void UpdateItemInDebugger(const char *userSuppliedName, int newValue);
-
-		// Disables the automatic dialog popup for editing for the given Fusion debugger item.
-		// This means the extension is responsible for creating any edit dialog when the debug
-		// item writer function is called, instead of receiving a new written value.
-		// If item name is not found, no error is made.
-		// If writer function is not set for item, hard fails.
-		void DisableAutoDialogForItem(const char* userSuppliedName);
-
-		// Appends the given text to the CF2.5+ debugger's second pane.
-		// In other Fusion 2.x variants, this func does nothing.
-		void CF25PlusLog(PrintFHintInside const TCHAR* text, ...);
 
 		FusionDebugger(Extension *const ext);
 		//~FusionDebugger() = delete;
 		FusionDebugger(FusionDebugger &&) = delete;
 	};
 
-	// True if Fusion 2.5+. False if Fusion 2.5 or 2.0.
-	extern bool IsFusion25Plus;
 #ifdef _WIN32
 	extern bool IsFusion25;
 	extern bool IsHWAFloatAngles;
+	extern bool IsRunningUnderWine;
 #else
-	// True if Fusion 2.5 or 2.5+. False if Fusion 2.0. Always true for non-Windows builds.
+	// True if Fusion 2.5. False if Fusion 2.0. Always true for non-Windows builds.
 	constexpr bool IsFusion25 = true;
 	// True if angle variables are degrees as floats. Always true for non-Windows builds.
 	constexpr bool IsHWAFloatAngles = true;
+	// True if running under Wine. Always false for non-Windows builds, as Wine will be using Windows app + exts.
+	constexpr bool IsRunningUnderWine = false;
 #endif
-	namespace Windows {
-		// True if running under Wine, false otherwise.
-		extern bool IsRunningUnderWine;
-
-		// True if running in ReactOS, false otherwise.
-		extern bool IsRunningInReactOS;
-
-		// You can also use NTDDI_XX enum for finer tuned comparison.
-		enum WinOSVersion : std::uint32_t {
-			// Windows version system was changed from Windows Me; copying it 1:1 will leave 95 "later" than WinNT.
-			// So the ones from Windows ME and earlier are faux.
-
-			// Windows 95, actual version 4.0.950
-			Win95 = 95,
-			// Windows 98 (first edition), actual version 4.10.1998
-			Win98 = 98,
-			// Windows 98 (second edition), actual version 4.10.2222
-			Win98SE = 982,
-			// Windows Millenium Edition, actual version 4.90.3000
-			// @remarks Released around the same time as Win2000, but NT is a different kernel design
-			WinME = 1000,
-
-			// After this, defines were moved to WinNT line: see _WIN32_WINNT_XX and NTDDI_XX enums
-			WinNT4 = 0x04000000,
-			Win2000 = 0x05000000,
-			WinXP = 0x05010000,
-			WinServer3 = 0x05020000,
-			WinVista = 0x06000000,
-			Win7 = 0x06010000,
-			Win8 = 0x06020000,
-			Win8_1 = 0x06030000,
-			Win10 = 0x0A000000,
-			// Win 11 is major ver 10, like Win10, but starts at build number 22000+
-			Win11 = 0x0A0055F0
-		};
-		
-		// OS version; compare with WinOSVersion enum, use NTDDI_XX defines
-		// or use OSVER(OSVersion), SPVER() for service pack, SUBVER() for sub-version like 22H2.
-		// https://learn.microsoft.com/en-gb/windows/win32/winprog/using-the-windows-headers?#:~:text=describe%20other%20macros
-		extern WinOSVersion OSVersion;
-
-		// DarkEdif probably won't work on earlier Windows than 2K, due to pulling in C Runtime Library
-		// that internally uses OS features that early OSes lack.
-		// At any rate, MSDN Compatibility mostly seems to show 2000 and later functions.
-		// DarkEdif itself is only intended to target XP SP3 and later.
-
-		// Supports WinAPI functions added in Windows 2000
-		inline bool Has2KPlus() { return OSVersion > Win2000; }
-		// Supports WinAPI functions added in Windows XP
-		inline bool HasXPPlus() { return OSVersion > WinXP; }
-		// Supports WinAPI functions added in Windows Vista
-		inline bool HasVistaPlus() { return OSVersion > WinVista; }
-		// Supports WinAPI functions added in Windows 7
-		inline bool Has7Plus() { return OSVersion > Win7; }
-		// Supports WinAPI functions added in Windows 8
-		inline bool Has8Plus() { return OSVersion > Win8; }
-		// Supports WinAPI functions added in Windows 8.1
-		inline bool Has8_1Plus() { return OSVersion > Win8; }
-		// Supports WinAPI functions added in Windows 10
-		inline bool Has10Plus() { return OSVersion > Win10; }
-		// Supports WinAPI functions added in Windows 11
-		inline bool Has11Plus() { return OSVersion > Win11; }
-	}
-
-	// CPU type: relates to the true processor CPU arch, not the current project config.
-	enum class CPUArchType
-	{
-		// x86 aka i386 aka IA-32, used in Windows 32-bit and by Fusion's sole Windows runtime.
-		// @remarks x64 Windows can run x86 runtime by emulation, with a performance hit.
-		// i686 to i386 all support i386's IA-32 instruction sets.
-		x86 = 1,
-		// x64 aka x86_64, x86-64, AMD64, CPU, used in Windows, Android, iOS, Mac
-		// @remarks Fusion and thus DarkEdif does not build for x64 Windows,
-		// but x64 Windows can run x86 runtime by emulation
-		x86_64 = 2,
-		// arm64 aka AArch64, ARMv8-a, used in Windows, Android, iOS, Mac
-		// @remarks Fusion and thus DarkEdif does not build for arm64 Windows.
-		// Note arm64 Windows can run x86/x64 Windows runtime by emulation,
-		// with a performance hit.
-		// Android and iOS arm64 can also run armv7-a by emulation, but
-		// Fusion builds for arm64.
-		arm64 = 4,
-		// ARM 32-bit, used for Android armv5, armv7-a, iOS armv5-armv7, armv7s, etc.
-		// @remarks ARMv7s is in iPhone 5, but iPhone 5S has ARM64 support.
-		// What few ARM32 devices are around are likely ARMv7 and likely have 4GB RAM
-		// or less.
-		arm32 = 8,
-	};
-
-	// The true CPU arch, not the running-as arch.
-	// For example, Windows x64 running x86, this will be x64.
-	// For what CPU is running this project as, that's the current VS CPU config,
-	// so use preprocessor defines, like #ifdef __arm__, __aarch64__, __x86_64__.
-	extern DarkEdif::CPUArchType CPUArch;
-
 	// Returns the Fusion event number for this group. Works in CF2.5 and MMF2.0
 	std::uint16_t GetEventNumber(EventGroupMP *);
 	// Returns the Fusion event number the ext is executing. Works in CF2.5 and MMF2.0
 	int GetCurrentFusionEventNum(const Extension * const ext);
 	// Returns path as is if valid, an extracted binary file's path, or an error; error indicated by returning '>' at start of text
 	std::tstring MakePathUnembeddedIfNeeded(const Extension* ext, const std::tstring_view filePath);
-
-	// If not running under main thread, creates a fatal error
-	void DieIfCallerIsNotMainThread(const char* mod);
 
 	// =====
 	// This region does message boxes
@@ -436,10 +298,6 @@ namespace DarkEdif {
 	// Returns a path relative to this MFX, with an appended slash.
 	std::tstring_view GetMFXRelativeFolder(GetFusionFolderType type);
 
-	// Used for things that are only initializable once a Fusion frame has fully loaded;
-	// for example, access to the app's image bank.
-	void LateInit(Extension* ext);
-
 	// Removes the ending text if it exists, and returns true. If it doesn't exist, changes nothing and returns false.
 	bool RemoveSuffixIfExists(std::tstring_view &tstr, const std::tstring_view suffix, bool caseInsensitive = true);
 
@@ -453,10 +311,7 @@ namespace DarkEdif {
 	// This region does logging and debugging
 	// =====
 
-	// Returns true if a debugger is attached.
-	bool IsDebuggerAttached();
-
-	// Breaks if debugger is attached, otherwise continues.
+	// Breaks if debugger is attached - on Windows. On Non-Windows, raises SIGINT and may lock the control flow.
 	void BreakIfDebuggerAttached();
 
 	// For use with SetDataBreakpoint()
@@ -476,9 +331,6 @@ namespace DarkEdif {
 	// Will hard-fail if it cannot set. Only 4 data breakpoints can be active at once.
 	void SetDataBreakpoint(const void * memory, std::size_t size, DataBreakpointType dbt = DataBreakpointType::Write);
 
-	// Logs with fatal level severity to debugger's output window or Android logcat,
-	// then aborts the app. Does not return to caller.
-	// On Windows, creates a modal message box between logging and app quit.
 	[[noreturn]]
 	void LOGFInternal(PrintFHintInside const TCHAR* fmt, ...) PrintFHintAfter(1, 2);
 
@@ -491,38 +343,11 @@ namespace DarkEdif {
 
 	namespace MsgBox
 	{
-		/** Creates a warning message box with OK button. No return value. On Windows, is modal.
-		 * @param titlePrefix The prefix to put in the message box title. TCHAR. Extension name is appended.
-		 * @param msgFormat The message box contents. TCHAR. Printf-like.
-		*/
 		void WarningOK(const TCHAR * titlePrefix, PrintFHintInside const TCHAR * msgFormat, ...) PrintFHintAfter(2, 3);
-		/** Creates a warning message box with Yes, No buttons. Returns IDYES or IDNO (default).
-		 * On Windows, blocks until button is pressed; on non-Windows, always returns IDNO immediately.
-		 * @param titlePrefix The prefix to put in the message box title. TCHAR. Extension name is appended.
-		 * @param msgFormat The message box contents. TCHAR. Printf-like.
-		 * @return IDYES, IDNO (default). */
 		int WarningYesNo(const TCHAR * titlePrefix, PrintFHintInside const TCHAR * msgFormat, ...) PrintFHintAfter(2, 3);
-		/** Creates a warning message box with Yes, No, Cancel buttons. Returns IDYES, IDNO, IDCANCEL (default).
-		 * On Windows, blocks until button is pressed; on non-Windows, always returns IDCANCEL immediately.
-		 * @param titlePrefix The prefix to put in the message box title. TCHAR. Extension name is appended.
-		 * @param msgFormat The message box contents. TCHAR. Printf-like.
-		 * @return IDYES, IDNO, IDCANCEL (default). */
 		int WarningYesNoCancel(const TCHAR * titlePrefix, PrintFHintInside const TCHAR * msgFormat, ...) PrintFHintAfter(2, 3);
-		/** Creates an error message box with OK buttons.
-		 * On Windows, blocks until button is pressed; on non-Windows, always returns immediately.
-		 * @param titlePrefix The prefix to put in the message box title. TCHAR. Extension name is appended.
-		 * @param msgFormat The message box contents. TCHAR. Printf-like. */
 		void Error(const TCHAR * titlePrefix, PrintFHintInside const TCHAR * msgFormat, ...) PrintFHintAfter(2, 3);
-		/** Creates an info message box with OK buttons.
-		 * On Windows, blocks until button is pressed; on non-Windows, always returns IDOK immediately.
-		 * @param titlePrefix The prefix to put in the message box title. TCHAR. Extension name is appended.
-		 * @param msgFormat The message box contents. TCHAR. Printf-like. */
 		void Info(const TCHAR * titlePrefix, PrintFHintInside const TCHAR * msgFormat, ...) PrintFHintAfter(2, 3);
-		/** Creates a message box with custom icon, buttons and settings. See MessageBoxA().
-		 * On Windows, blocks until button is pressed. On non-Windows, always returns IDOK immediately.
-		 * @param titlePrefix The prefix to put in the message box title. TCHAR. Extension name is appended.
-		 * @param msgFormat The message box contents. TCHAR. Printf-like.
-		 * @return IDOK, IDCANCEL, IDYES, IDNO, IDABORT etc. */
 		int Custom(const int flags, const TCHAR * titlePrefix, PrintFHintInside const TCHAR * msgFormat, ...) PrintFHintAfter(3, 4);
 	}
 
@@ -685,14 +510,12 @@ namespace DarkEdif {
 		FontInfoMultiPlat(jobject nativeFont);
 		// Creates a copy of font settings of this native font
 		void SetFont(const jobject nativeFont);
-#elif defined(__APPLE__)
+#else // Apple
 		CFontInfo* cfontinfo = nullptr;
 		// Creates a font info pointing to a native font
 		FontInfoMultiPlat(CFontInfo* nativeFont);
 		// Creates a copy of font settings of this native font
 		void SetFont(const void* const nativeFont);
-#else
-	#error Unexpected platform
 #endif
 #if TEXT_OEFLAG_EXTENSION
 		// Creates a runtime-usable font from a EDITDATA font, tying it to an ext
@@ -706,43 +529,6 @@ namespace DarkEdif {
 		void UpdateNativeSide();
 	};
 
-#ifdef __ANDROID__
-	// =====
-	// This region does Android-specific functionality
-	// =====
-	namespace Android
-	{
-		// Holds a weak global refernce to MMFRuntime.inst, the app Activity or AppCompatActivity. This is not expected to be null.
-		extern jweak MMFRuntimeInst;
-		extern global<jclass> MMFRuntimeInstClass;
-
-		// Holds a weak global reference to the Activity AppContext. This is not expected to be null.
-		extern jweak AppContext;
-		extern global<jclass> AppContextClass;
-
-		// Gets Android app target API version, usable for runtime checks for Java API presence.
-		// An Android app targeting Android API 30 running on a Android 34 API device will report 30 here.
-		// @remarks Java functions are limited by this app's target SDK.
-		//			NDK functions are limited by true device API only.
-		//			If using JNI, use GetAppTargetAPI() or check the JNI class/method finding works.
-		//			If using NDK, use GetCurrentDeviceAPI(), and possibly dlsym().
-		extern int AppTargetAPI;
-
-		// Gets Android device API version, usable for runtime checks for C/C++ NDK.
-		// An Android app targeting Android API 30 running on a Android 34 API device will report 34 here.
-		// @remarks NDK functions are limited by true device API only.
-		//			Java functions are limited by the app's target SDK.
-		//			If using JNI, use GetAppTargetAPI() or check the JNI class/method finding works.
-		//			If using NDK, use GetCurrentDeviceAPI(), and possibly dlsym();
-		//			you can also limit with __ANDROID__API__ at compile time to change min SDK support.
-		extern int CurrentDeviceAPI;
-
-		/** Returns true if Android has a permission granted. False if not.
-		 * @param perm			Permission. If it has no periods, will prepend "android.permission."
-		*/
-		bool HasPermissionGranted(std::string_view perm);
-	}
-#endif // __ANDROID__
 }
 
 // Included here so the font struct above can be used inside
@@ -875,17 +661,12 @@ namespace DarkEdif
 			PropSetIterator(const std::size_t nameListJSONIdx, const std::size_t setIdx, Data* runSetEntry, Properties* const props);
 		};
 
-		// Obscures the dummy iterator of LoopPropSet(). Usage:
-		// for (DarkEdif_IteratePropSet(edPtr->Props, "Set Name"sv)) { ... }
-		#define DarkEdif_IteratePropSet(props, ...) \
-			[[maybe_unused]] const auto DE_CONCAT(_anonit_,__LINE__) : props.LoopPropSet(__VA_ARGS__)
-
-		/** Gets a property set dummy iterator, suitable for switching current property set index.
-		 *  Use with DarkEdif_ForEachPropSet(edPtr->Props, "setname"sv)
-		 *  The range-for loop is used only to advance internal property-set index; the iterator is not readable.
+		/** Gets a property set iterator, suitable for switching current property set index.
 		 * @param setName  Set name, as specified in JSON.
 		 * @param numSkips Keep as 0, unless using subsets. For subsets, n to skip n parent/grandparent sets. */
-		PropSetIterator LoopPropSet(std::string_view setName, std::size_t numSkips = 0) const;
+		[[maybe_unused]] PropSetIterator LoopPropSet(std::string_view setName, std::size_t numSkips = 0) const;
+
+		//const PropSetIterator GetPropertySetIterator(std::string_view setName);
 
 #if EditorBuild
 		// =====

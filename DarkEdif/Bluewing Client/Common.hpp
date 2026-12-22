@@ -5,7 +5,7 @@
 #define MMFEXT		// Fusion 2.x, Fusion 2.x Dev
 // #define PROEXT	// Fusion 2.x Dev only
 
-#define JSON_COMMENT_MACRO lacewing::relayclient::buildnum, DE_STRIFY(CONFIG)
+#define JSON_COMMENT_MACRO lacewing::relayclient::buildnum, STRIFY(CONFIG)
 
 // Lacewing-required imports for accessing Windows sockets
 #ifdef _WIN32
@@ -35,7 +35,7 @@
 #endif
 #include <iomanip>
 
-#include "TriggeredFusionEventsData.hpp"
+#include "MultiThreading.hpp"
 
 #pragma pack (push, 1)
 // Binary block used in Fusion editor and saved in the MFA/CCN/EXE files
@@ -58,8 +58,7 @@ struct EDITDATA final
 	char edGlobalID[255];
 	bool timeoutWarningEnabled;
 	bool fullDeleteEnabled;
-	bool expectLANUseOnAndroid;
-	char pad1[258];
+	char pad1[259];
 };
 #pragma pack (pop)
 // MMF2 version of Lacewing Relay Client #20 was version 5, EDITDATA size 544.

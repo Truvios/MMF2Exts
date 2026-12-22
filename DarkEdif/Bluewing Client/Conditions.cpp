@@ -1,5 +1,5 @@
 #include "Common.hpp"
-#define MessageMatches(T) ( subchannel == -1 || threadData->As<T>()->msg.subchannel == subchannel)
+#define MessageMatches() (threadData->receivedMsg.subchannel == subchannel || subchannel == -1)
 
 #define LoopNameMatches(cond) \
 	if (loopName[0] == _T('\0')) \
@@ -9,25 +9,105 @@
 	} \
 	return !_tcscmp(loopName.data(), passedLoopName)
 
-bool Extension::ServerMessageCondition(int subchannel)
+bool Extension::OnSentTextMessageFromServer(int subchannel)
 {
-	return MessageMatches(ServerMsgEvent);
+	return MessageMatches();
 }
-bool Extension::ChannelMessageCondition(int subchannel)
+bool Extension::OnSentTextMessageFromChannel(int subchannel)
 {
-	return MessageMatches(ChannelMsgEvent);
+	return MessageMatches();
 }
-bool Extension::PeerMessageCondition(int subchannel)
+bool Extension::OnSentNumberMessageFromServer(int subchannel)
 {
-	return MessageMatches(PeerMsgEvent);
+	return MessageMatches();
 }
-bool Extension::ServerChannelMessageCondition(int subchannel)
+bool Extension::OnSentNumberMessageFromChannel(int subchannel)
 {
-	return MessageMatches(ServerChannelMsgEvent);
+	return MessageMatches();
+}
+bool Extension::OnBlastedTextMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedNumberMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedTextMessageFromChannel(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedNumberMessageFromChannel(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnSentBinaryMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnSentBinaryMessageFromChannel(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedBinaryMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedBinaryMessageFromChannel(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnSentTextMessageFromPeer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnSentNumberMessageFromPeer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnSentBinaryMessageFromPeer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedTextMessageFromPeer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedNumberMessageFromPeer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedBinaryMessageFromPeer(int subchannel)
+{
+	return MessageMatches();
 }
 bool Extension::IsConnected()
 {
 	return Cli.connected();
+}
+bool Extension::OnAnySentMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnAnySentMessageFromChannel(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnAnySentMessageFromPeer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnAnyBlastedMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnAnyBlastedMessageFromChannel(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnAnyBlastedMessageFromPeer(int subchannel)
+{
+	return MessageMatches();
 }
 bool Extension::ClientHasAName()
 {
@@ -76,6 +156,38 @@ bool Extension::OnClientChannelLoopWithName(const TCHAR * passedLoopName)
 bool Extension::OnClientChannelLoopWithNameFinished(const TCHAR * passedLoopName)
 {
 	LoopNameMatches("Client Channel Loop With Name Finished");
+}
+bool Extension::OnSentTextChannelMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnSentNumberChannelMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnSentBinaryChannelMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnAnySentChannelMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedTextChannelMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedNumberChannelMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnBlastedBinaryChannelMessageFromServer(int subchannel)
+{
+	return MessageMatches();
+}
+bool Extension::OnAnyBlastedChannelMessageFromServer(int subchannel)
+{
+	return MessageMatches();
 }
 bool Extension::IsJoinedToChannel(const TCHAR * channelNamePtr)
 {

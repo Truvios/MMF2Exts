@@ -1,6 +1,3 @@
-// Suppress warnings for popping up for DE's own internal usage
-#define DARKEDIF_INTERNAL_INCLUDE
-
 #include "Common.hpp"
 #include "Extension.hpp"
 #include <atomic>
@@ -10,8 +7,6 @@
 extern HINSTANCE hInstLib;
 // For props that alter other props with some expression
 #include <regex>
-#elif defined (__ANDROID__)
-#include <fstream> // for detecting debugger
 #elif defined (__APPLE__)
 #include "MMF2Lib/CFontInfo.h"
 #endif
@@ -125,16 +120,6 @@ bool DarkEdif::SVIComparePrefix(const std::string_view& text, const std::string_
 	assert(!prefix.empty());
 	// std::string_view() default ctor makes with null ptr, so if empty, _strnicmp may crash from null
 	return text.size() >= prefix.size() && !text.empty() && !_strnicmp(text.data(), prefix.data(), prefix.size());
-}
-// Case-sensitive comparison of texts. True if first param starts with second.
-bool DarkEdif::SVComparePrefix(const std::string_view& text, const std::string_view& prefix)
-{
-	assert(!prefix.empty());
-#if __cplusplus >= 202002L
-	return text.starts_with(prefix);
-#else
-	return text.size() >= prefix.size() && text.substr(0, prefix.size()) == prefix;
-#endif
 }
 
 
@@ -1770,6 +1755,79 @@ BOOL DarkEdif::DLL::DLL_IsPropEnabled(mv * mV, EDITDATA * edPtr, unsigned int Pr
 	return FALSE;
 }
 
+int FusionAPI EnumElts(mv* mV, EDITDATA* edPtr, ENUMELTPROC enumProc, ENUMELTPROC undoProc, LPARAM p1, LPARAM p2)
+{
+#pragma DllExportHint
+	LOGV(_T("Call to %s with edPtr %p.\n"), _T(__FUNCTION__), edPtr);
+	// Note from Yves that the textual font properties - that is, TEXT_OEFLAG_EXTENSION,
+	// GetTextFont(), do not need their fonts enumed here, they are automatically grabbed during build.
+	//
+	// Direct3D 11 apps:	All LOGFONT used by TEXT_OEFLAG_EXTENSION automatically stored.
+	//						Only TTF fonts are supported by D3D11.
+	// Direct3D 8 + 9 apps: Will need to use Font Embed object, the one for Windows.
+	//						It's manual: you embed the font yourself in Data Elements,
+	//						then extract it at runtime, then pass the extracted path to its action.
+	//						This supports all fonts.
+	// Android apps:		Requires the Android Font Embed object to embed fonts.
+	// iOS + Mac apps:		You have to manually add the font into your xcodeproj's Resources,
+	//						and then add them to the plist as UIAppFonts. Don't just put them in
+	//						the Resources directory, you must link them.
+	//						You may also need to add the font to Build Phases.
+	//						https://community.clickteam.com/forum/thread/67739-custom-fonts/
+
+	// Note that enumProc may change the image or font number passed to it.
+	int error = 0;
+	std::vector<std::pair<std::uint16_t*, int>> IdAndType;
+
+	const auto& realProps = Elevate(edPtr->Props);
+	if (realProps.propVersion != 'DAR2')
+	{
+		DarkEdif::MsgBox::Error(_T("DarkEdif property error"), _T("Properties aren't as expected inside EnumElts()."));
+		return 0;
+	}
+
+	const DarkEdif::Properties::Data* d = realProps.Internal_FirstData();
+	for (std::size_t i = 0, j = realProps.numProps; i < j; ++i)
+	{
+		if (d->propTypeID == Edif::Properties::IDs::PROPTYPE_FONT)
+		{
+			LOGV(_T("Adding font of property %s from font bank ID %hu.\n"),
+				UTF8ToTString(d->ReadPropName()).c_str(), *(std::uint16_t*)d->ReadPropValue());
+			if ((error = enumProc((std::uint16_t*)d->ReadPropValue(), FONT_TAB, p1, p2)) != 0)
+			{
+				MsgBox::Error(_T("EnumElts"), _T("Adding font property %s, font ID %hu failed! Error %d.\n"),
+					UTF8ToTString(d->ReadPropName()).c_str(), *(std::uint16_t *)d->ReadPropValue(), error);
+				goto postLoop;
+			}
+			IdAndType.emplace_back(std::make_pair((std::uint16_t*)d->ReadPropValue(), FONT_TAB));
+		}
+		else if (d->propTypeID == Edif::Properties::IDs::PROPTYPE_IMAGELIST)
+		{
+			ImgListProperty* imgProp = (ImgListProperty*)d->ReadPropValue();
+			LOGV(_T("Adding images of property %s, num IDs %hu...\n"),
+				UTF8ToTString(d->ReadPropName()).c_str(), imgProp->numImages);
+			for (std::size_t i = 0; i < imgProp->numImages; ++i)
+			{
+				if ((error = enumProc(&imgProp->imageIDs[i], IMG_TAB, p1, p2)) != 0)
+				{
+					MsgBox::Error(_T("EnumElts"), _T("Adding image of property %s, ID %hu failed! Error %d.\n"),
+						UTF8ToTString(d->ReadPropName()).c_str(), imgProp->imageIDs[i], error);
+					goto postLoop;
+				}
+				IdAndType.emplace_back(std::make_pair(&imgProp->imageIDs[i], IMG_TAB));
+			}
+		}
+		d = d->Next();
+	}
+postLoop:
+	// In case of error, undo it
+	if (error != 0)
+	{
+		for (int i = IdAndType.size() - 1; i >= 0; --i)
+			undoProc(std::get<0>(IdAndType[i]), std::get<1>(IdAndType[i]), p1, p2);
+	}
+	return error;
+}
 
 struct Properties::PreSmartPropertyReader : Properties::PropertyReader
 {
@@ -2783,19 +2841,16 @@ HGLOBAL DarkEdif::DLL::DLL_UpdateEditStructure(mv* mV, EDITDATA* oldEdPtr)
 	long oldOffset = oldEdPtr ? (long)oldEdPtr->eHeader.extPrivateData : 0L;
 	const long newOffset = offsetof(EDITDATA, Props);
 
-	// Read user-defined object name
-	const static int PROPID_EXTITEM_NAME = 403; // taken from a Props.h file
-	Prop_Str* ps = (Prop_Str*)(oldEdPtr ? mvGetPropValue(mV, oldEdPtr, PROPID_EXTITEM_NAME) : NULL);
+	const static int PROPID_ITEM_NAME = 21; // user-defined object taken from a Props.h file
+	Prop_Str* ps = (Prop_Str*)(oldEdPtr ? mvGetPropValue(mV, oldEdPtr, PROPID_ITEM_NAME) : NULL);
 	std::tstring objName = ExtensionName;
 	if (ps != nullptr)
 	{
-		if (ps->String && ps->String[0] && ps->String != ExtensionName)
-			objName = std::tstring(ps->String) + _T(" (") + ExtensionName + _T(")");
+		objName = ps->String;
+		if (objName != ExtensionName && objName[0] != _T('\0'))
+			objName += _T(" (") + ExtensionName + _T(")");
 		ps->Delete();
 	}
-	// For use in later popup messages, instead of doing "SDL Object object properties", makes it "SDL Object properties", or "DarkScript object properties"
-	if (!EndsWith(objName, _T("object"sv)))
-		objName += _T(" object"sv);
 
 	// Reading pre-smart failed. Only feasible option is to reset.
 	// MsgBox::Info("Resetting properties", "Warning: Forced to reset properties for object \"%s\" (%s), "
@@ -3139,10 +3194,9 @@ HGLOBAL DarkEdif::DLL::DLL_UpdateEditStructure(mv* mV, EDITDATA* oldEdPtr)
 			}
 
 			// mv->EditApp contents is opaque, but the pointer changes when a new MFA is loaded
-			// We run a popup only if this is the first time we're seeing this CEditApp address,
-			// to prevent a popup for every Fusion frame that has the object inside
-			const bool isDiffApp = lastCEditApp != mV->mvEditApp;
-			lastCEditApp = mV->mvEditApp;
+			// We run a popup only if this is the first time we're seeing this CEditApp address
+			bool isDiffApp = lastCEditApp != mV->EditApp;
+			lastCEditApp = mV->EditApp;
 
 			// Set to do popup, and if once only, this is a new app and eligible for its one popup
 			if (upgradeBox != "never"sv && (!hasOnce || isDiffApp))
@@ -3152,20 +3206,18 @@ HGLOBAL DarkEdif::DLL::DLL_UpdateEditStructure(mv* mV, EDITDATA* oldEdPtr)
 				{
 					if (upgradeBoxNoOnce != "for reset only"sv)
 					{
-						MsgBox::Info(_T("Upgraded properties"), _T("Successfully upgraded all %u of %s %s from ext version %lu to version %i."),
+						MsgBox::Info(_T("Upgraded properties"), _T("Successfully upgraded all %u of %s object properties from ext version %lu to version %i."),
 							convState.jsonProps.u.array.length, objName.c_str(), oldExtVersion, Extension::Version);
 					}
 				}
 				else
 				{
 					resetPropStr.resize(resetPropStr.size() - 1U); // remove last line's ending newline
-					const bool isOne = convState.numPropsReset == 1;
-					MsgBox::Info(_T("Upgraded properties"), _T("Successfully copied %u of %s properties from ext version %lu to %i.%s\n\nAlso set %zu %s to their default setting%s:\n%s"),
+					MsgBox::Info(_T("Upgraded properties"), _T("Successfully copied %u of %s object properties from ext version %lu to %i.%s\n\nAlso set %zu %s to their default settings, namely:\n%s"),
 						convState.jsonProps.u.array.length - convState.numPropsReset, objName.c_str(),
 						oldExtVersion, Extension::Version,
 						propVersionUpgrade.c_str(),
-						convState.numPropsReset, isOne == 1 ? _T("property") : _T("properties"), isOne ? _T("s") : _T(""),
-						UTF8ToTString(resetPropStr).c_str());
+						convState.numPropsReset, convState.numPropsReset == 1 ? _T("property") : _T("properties"), UTF8ToTString(resetPropStr).c_str());
 				}
 			}
 		}
@@ -3244,13 +3296,7 @@ ReadyToOutput:
 			expSize -= sizeof(EDITDATA::font);
 #endif
 
-		// No custom dev data between eHeader and Props, just font/objSize, and layout is what we expect considering OEFLAGS.
-		// expSize 0 here means we can auto-migrate stuff between eHeader and Props of old edptr to new edptr.
-		// Note an exact old-new offset match means all data between could be memcpy'd, but that's reckless;
-		// build 1 could have had 4 ints, build 2 have 8 shorts, etc; best to let ext dev migrate with MigrateMiddle.
-		// Note offsets will be 0 here if non-smart prop oldEdPtr, and 20 (sizeof eheader) if there is no in-between data at all,
-		// old or new props. OEFLAGS should not change between ext versions, as Fusion does not expect it,
-		// and won't have the reserved space that the properties need. I'm unsure if that will corrupt MFAs.
+		// No custom dev data between eHeader and Props, just font/objSize, and layout is what we expect
 		if (oldOffset == newOffset && expSize == 0)
 		{
 			(void)0;
@@ -3261,11 +3307,6 @@ ReadyToOutput:
 			memcpy(&newEdPtr->font, &oldEdPtr->font, sizeof(EDITDATA::font));
 #endif
 		}
-		// oldEdPtr non-null + oldOffset 0 means old edptr is non-smart props, and new offset has nothing between eHeader/Props,
-		// no migrate needed. Note MigrateMiddle is called when non-smart old edptr, even when it's just auto-migrateable
-		// size and/or font, so the user can init those to their own preferences.
-		else if (oldOffset == 0 && newOffset == sizeof(EDITDATA::eHeader))
-			DebugProp_OutputString(_T("Migration unnecessary between non-smart props edPtr and new edPtr."));
 		else
 		{
 			// If any custom data is present, then we must migrate it by calling MigrateMiddle
@@ -4020,20 +4061,7 @@ BOOL DarkEdif::DLL::DLL_EditProp(mv* mV, EDITDATA*& edPtr, unsigned int PropID)
 		if (jsonProp["FixedNumOfImages"sv] || maxNumImages == 1)
 			opts |= PictureEditOptions::FixedNumOfImages;
 		if (jsonProp["AllowEmpty"sv])
-			opts |= PictureEditOptions::CanBeTransparent;
-		// Renamable frames is unusable to exts.
-		// User can rename but the names are stored somewhere the ext cannot reach,
-		// Fusion doesn't modify the eap image titles ptr.
-		// If this is added to DE later, possibly we can extend the image list property
-		// by checking data size against numImages stored in first short; if there's more data,
-		// it's image titles.
-		// Note moving frames was CF2.5, not in MMF2 SDK headers.
-		//if (jsonProp["AllowRename"sv]) 
-		//	opts |= PictureEditOptions::CanRenameFrames | PictureEditOptions::CannotMoveFrames;
-
-		// Don't allow moving objects if image titles are set
-		if (jsonProp["ImageTitles"sv])
-			opts |= PictureEditOptions::CannotMoveFrames;
+			opts |= PictureEditOptions::CanBeEmpty;
 
 		BOOL output;
 		// Only one image possible: edit it in solo
@@ -4048,7 +4076,7 @@ BOOL DarkEdif::DLL::DLL_EditProp(mv* mV, EDITDATA*& edPtr, unsigned int PropID)
 			eip.defaultImageHeight = imageSize[1];
 			eip.options = opts;
 
-			output = mV->mvEditImage(edPtr, &eip, mV->mvHEditWin);
+			output = mV->mvEditImage(edPtr, &eip, mV->HEditWin);
 			if (output == TRUE)
 			{
 				// Save image count + image ID, same as we do for multiple images
@@ -4096,7 +4124,7 @@ BOOL DarkEdif::DLL::DLL_EditProp(mv* mV, EDITDATA*& edPtr, unsigned int PropID)
 			eap.defaultImageHeight = imageSize[1];
 			eap.options = opts;
 
-			output = mV->mvEditAnimation(edPtr, &eap, mV->mvHEditWin);
+			output = mV->mvEditAnimation(edPtr, &eap, mV->HEditWin);
 			if (output == TRUE)
 			{
 				prop[0] = eap.numImages;
@@ -4753,12 +4781,12 @@ void DarkEdif::DLL::GeneratePropDataFromJSON()
 				{
 					if (Property["Case"sv].type != json_type::json_none)
 					{
-						MsgBox::WarningOK(errorPrefix, _T(R"(Property "%s" is set to "Case"="%hs", but that won't work with property type %hs.)"),
+						MsgBox::WarningOK(_T("DarkEdif JSON property"), _T(R"(Property "%s" is set to "Case"="%hs", but that won't work with property type %hs.)"),
 							UTF8ToTString(Property["Title"sv]).c_str(), Property["Case"sv].c_str(), Names[CurrentProperty->Type_ID % 1000]);
 					}
 					if (Property["Password"sv].type != json_type::json_none)
 					{
-						MsgBox::WarningOK(errorPrefix, _T("Property \"%s\" is set to password mask, but that won't work with property type %hs."),
+						MsgBox::WarningOK(_T("DarkEdif JSON property"), _T("Property \"%s\" is set to password mask, but that won't work with property type %hs."),
 							UTF8ToTString(Property["Title"sv]).c_str(), Names[CurrentProperty->Type_ID % 1000]);
 					}
 				}
@@ -4803,7 +4831,7 @@ void DarkEdif::DLL::GeneratePropDataFromJSON()
 				if (std::any_of(Edif::SDK->EdittimePropertySets.cbegin(), Edif::SDK->EdittimePropertySets.cend(),
 					[i](const auto& es) { return es.nameListIdx == i; }))
 				{
-					MsgBox::Error(errorPrefix, _T("Items detected in a property set list box %s."),
+					MsgBox::Error(_T("DarkEdif JSON property"), _T("Items detected in a property set list box %s."),
 						UTF8ToTString(Property["Title"sv]).c_str());
 					SetAllProps(PROPOPT_PARAMREQUIRED, NULL);
 					break;
@@ -4812,7 +4840,7 @@ void DarkEdif::DLL::GeneratePropDataFromJSON()
 				const json_value& itemsJSON = Property["Items"sv];
 				if (itemsJSON.type != json_type::json_array || itemsJSON.u.array.length == 0)
 				{
-					MsgBox::Error(errorPrefix, _T("No Items detected in combobox property %s."),
+					MsgBox::Error(_T("DarkEdif JSON property"), _T("No Items detected in combobox property %s."),
 						UTF8ToTString(Property["Title"sv]).c_str());
 				}
 
@@ -4845,7 +4873,7 @@ void DarkEdif::DLL::GeneratePropDataFromJSON()
 							sizeEntry[0].type != json_type::json_integer || sizeEntry[1].type != json_type::json_integer ||
 							(json_int_t)sizeEntry[0] < 0 || (json_int_t)sizeEntry[1] < 0)
 						{
-							MsgBox::Error(errorPrefix, _T("Invalid preset size index %d in size property %s."),
+							DarkEdif::MsgBox::Error(_T("DarkEdif JSON property"), _T("Invalid preset size index %d in size property %s."),
 								index, UTF8ToTString(Property["Title"sv]).c_str());
 						}
 
@@ -4861,7 +4889,7 @@ void DarkEdif::DLL::GeneratePropDataFromJSON()
 				}
 				if (presetList.type != json_type::json_none)
 				{
-					MsgBox::Error(errorPrefix, _T("Invalid PresetSizes array in size property %s."),
+					DarkEdif::MsgBox::Error(_T("DarkEdif JSON property"), _T("Invalid PresetSizes array in size property %s."),
 						UTF8ToTString(Property["Title"sv]).c_str());
 				}
 
@@ -4883,90 +4911,9 @@ void DarkEdif::DLL::GeneratePropDataFromJSON()
 
 			// Edit box + browse file button, Parameter = FilenameCreateParams
 			case PROPTYPE_FILENAME:
-			{
-				const auto& filters = Property["Filters"sv];
-				std::tstring filterName;
-
-				if (filters.type == json_none)
-					filterName = _T("All files (*.*)|*.*|"s);
-				else if (filters.type != json_array)
-				{
-					MsgBox::Error(errorPrefix, _T("Property \"Filters\" must be a filter string or array of filter strings."));
-				}
-				else
-				{
-					for (unsigned int i = 0; i < filters.u.array.length; ++i)
-					{
-						const auto& filter = filters[i];
-						if (filter.type != json_array)
-						{
-							MsgBox::Error(errorPrefix, _T("Invalid file filter type; property ID %u must be an array containing the display name, then the corresponding file extensions array."), i);
-							break;
-						}
-						else if (filter.u.array.length != 2)
-						{
-							MsgBox::Error(errorPrefix, _T("File filter index %u must have 2 elements; a display name string, then afterwards the corresponding file extensions array."), i);
-							break;
-						}
-						else if (filter[0].type != json_string)
-						{
-							MsgBox::Error(errorPrefix, _T("File filter index %u's first element must be a display name string."), i);
-							break;
-						}
-
-						std::tstring filterDisplay = UTF8ToTString(filter[0]);
-						if (filterDisplay.find(_T('|')) != std::tstring::npos)
-						{
-							MsgBox::Error(errorPrefix, _T("File filter index %u's display name must not have a \"|\" character. Fusion uses it to seperate file extension names and file extensions themselves."), i);
-							break;
-						}
-
-						filterName += filterDisplay + _T("|"s);
-
-						const auto& filterExts = filter[1];
-						if (filterExts.type == json_array)
-						{
-							if (filterExts.u.array.length < 1)
-							{
-								MsgBox::Error(errorPrefix, _T("File filter index %u's file extensions array is empty."), i);
-								break;
-							}
-
-							for (unsigned int j = 0; j < filterExts.u.array.length; ++j)
-							{
-								const auto& filterExt = filterExts[j];
-								if (filterExt.type != json_string)
-								{
-									MsgBox::Error(errorPrefix, _T("File filter index %u, file extension index %u must be a string."), i, j);
-									break;
-								}
-
-								filterName += UTF8ToTString(filterExt) + _T(";"s);
-							}
-						}
-						else if (filterExts.type == json_string)
-							filterName += UTF8ToTString(filterExts) + _T(";"s);
-						else
-						{
-							MsgBox::Error(errorPrefix, _T("File filter index %u's second element must be either an array of file extension strings or a single file extension."), i);
-						}
-						filterName += _T("|"sv);
-					}
-				}
-
-				// TODO: this is a memory leak, but fixing it via GetPropCreateParam
-				// will mean JSON isn't validated until object is selected and props fully loaded,
-				// rather than error check on object create.
-				FilenameCreateParam * p = new FilenameCreateParam {};
-				p->extFilter = Edif::ConvertString(TStringToUTF8(filterName));
-				p->options = OFN_FILEMUSTEXIST | OFN_EXPLORER;
-				SetAllProps(PROPOPT_PARAMREQUIRED, p);
-			}
 			case PROPTYPE_PICTUREFILENAME:
-			{
-				bool includeAnimations = (bool)Property["UseAnimationFiles"sv];
-				SetAllProps(PROPOPT_PARAMREQUIRED, includeAnimations);
-			}
+				SetAllProps(0, NULL);
+
 			// Font dialog box
 			case PROPTYPE_FONT:
 				SetAllProps(0, NULL);
@@ -5272,6 +5219,8 @@ void DarkEdif::FontInfoMultiPlat::SetFont(const LOGFONT* ptr) {
 
 #elif defined(__ANDROID__)
 
+extern thread_local JNIEnv* threadEnv;
+
 JavaAndCString::JavaAndCString(jstring javaLocalRefStr, bool promoteToGlobal /* = false */)
 {
 	init(javaLocalRefStr, promoteToGlobal);
@@ -5396,7 +5345,7 @@ void DarkEdif::FontInfoMultiPlat::SetFont(const jobject ptr) {
 	JavaAndCString str((jstring)threadEnv->GetObjectField(ptr, lfFaceName));
 	fontNameDesired = str.str();
 }
-#elif defined(__APPLE__)
+#else // apple
 DarkEdif::FontInfoMultiPlat::FontInfoMultiPlat(CFontInfo* ptr) {
 	cfontinfo = ptr;
 	SetFont(cfontinfo);
@@ -5410,8 +5359,7 @@ void DarkEdif::FontInfoMultiPlat::SetFont(const void * ptr2) {
 	strikeOut = ptr->lfStrikeOut != 0;
 	fontNameDesired = [ptr->lfFaceName UTF8String];
 }
-#else
-	#error Unexpected platform
+
 #endif
 
 DarkEdif::FontInfoMultiPlat::FontInfoMultiPlat() {
@@ -5465,7 +5413,7 @@ std::tstring DarkEdif::FontInfoMultiPlat::GetActualFontName() {
 	// Font names may be localised, particularly for CJK and English.
 	// Hat tip: https://stackoverflow.com/a/7193439
 	// See a workaround: https://chromium.googlesource.com/chromium/blink/+/e2b472488d4a23f4eb7acdf2d590d513b802820e/Source/platform/fonts/win/FontCacheWin.cpp#64
-	HWND ourWin = DarkEdif::Internal_WindowHandle;
+	HWND ourWin = Edif::SDK->mV->RunApp->hEditWin;
 	HDC ourDC = GetDC(ourWin);
 	if (ourDC == NULL)
 		return LOGE(_T("Couldn't get original DC, error %u."), GetLastError()), _T("<error>"s);
@@ -5484,7 +5432,7 @@ std::tstring DarkEdif::FontInfoMultiPlat::GetActualFontName() {
 	SetThreadLocale(MAKELCID(LGRPID_WESTERN_EUROPE, SORT_DEFAULT));
 	int res = GetTextFace(ourDC, fontName.size(), fontName.data());
 	if (res <= 0)
-		LOGE(_T("Couldn't get true font name, error %u."), GetLastError());
+		LOGE(_T("Couldn't get true font name, error %u."), GetLastError()), _T("<error>"s);
 	else
 	{
 		fontName.resize(res - 1); // res includes null
@@ -5513,7 +5461,7 @@ std::uint16_t DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON()
 	for (std::size_t i = 0, j = 0; j < JSON.u.array.length; ++i, ++j)
 	{
 		const json_value& propjson = *JSON.u.array.values[i];
-		const std::string curPropType(propjson["Type"sv]);
+		const std::string_view curPropType = propjson["Type"sv];
 
 		// Metadata for all properties
 		fullSize += sizeof(Properties::Data);
@@ -5522,8 +5470,8 @@ std::uint16_t DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON()
 		// by title, so storing the title is unnecessary.
 		if (IsUnchangeablePropExclCheckbox(curPropType))
 		{
-			DebugProp_OutputString(_T("Adding property \"%s\" (type \"%s\"), accumulative size is now %zu.\n"),
-				UTF8ToTString(propjson["Title"sv]).c_str(), UTF8ToTString(curPropType).c_str(), fullSize);
+			DebugProp_OutputString(_T("Adding property %hs (type %hs) accumulative size is now %zu.\n"),
+				propjson["Title"sv].c_str(), curPropType, fullSize);
 			continue;
 		}
 
@@ -5533,8 +5481,8 @@ std::uint16_t DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON()
 		// Checkboxes store title, but not data
 		if (IsUnchangeablePropInclCheckbox(curPropType))
 		{
-			DebugProp_OutputString(_T("Adding property \"%s\" (type \"%s\"), accumulative size is now %zu.\n"),
-				UTF8ToTString(propjson["Title"sv]).c_str(), UTF8ToTString(curPropType).c_str(), fullSize);
+			DebugProp_OutputString(_T("Adding property %hs (type %hs) accumulative size is now %zu.\n"),
+				propjson["Title"sv].c_str(), curPropType, fullSize);
 			continue;
 		}
 
@@ -5552,8 +5500,8 @@ std::uint16_t DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON()
 				[i](const auto& es) { return es.nameListIdx == i; });
 			if (esIt != Edif::SDK->EdittimePropertySets.cend())
 			{
-				DebugProp_OutputString(_T("Property \"%s\" is a combo box set list. Adding size of RuntimePropSet + name.\n"),
-					UTF8ToTString(propjson["Title"sv]).c_str());
+				DebugProp_OutputString(_T("Property %hs is a combo box set list. Adding size of RuntimePropSet + name.\n"),
+					propjson["Title"sv].c_str());
 				fullSize += sizeof(RuntimePropSet) + esIt->setName.size();
 			}
 			else
@@ -5575,7 +5523,7 @@ std::uint16_t DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON()
 		else if (SVICompare(curPropType, "Image list"))
 		{
 			// TODO: Check options are valid
-			std::uint16_t numImages = std::max((std::uint16_t)1, (std::uint16_t)(json_int_t)propjson["NumImages"sv]);
+			std::uint16_t numImages = (std::uint16_t)(json_int_t)propjson["NumImages"sv];
 			assert(numImages > 0);
 			// increment for numImages prefix
 			fullSize += ++numImages * 2;
@@ -5585,18 +5533,17 @@ std::uint16_t DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON()
 		}
 		else
 		{
-			MsgBox::Error(_T("GetEDITDATASizeFromJSON failed"),
-				_T("Calculation of edittime property size can't understand property type \"%s\". (%s)"),
+			MsgBox::Error(_T("GetEDITDATASizeFromJSON failed"), _T("Calculation of edittime property size can't understand property type \"%s\". (%s)"),
 				UTF8ToTString(curPropType).c_str(), JSON::LanguageName());
 		}
-		DebugProp_OutputString(_T("Adding property \"%s\" (type \"%s\"), accumulative size is now %zu.\n"),
-			UTF8ToTString(propjson["Title"sv]).c_str(), UTF8ToTString(curPropType).c_str(), fullSize);
+		DebugProp_OutputString(_T("Adding property %hs (type %s) accumulative size is now %zu.\n"),
+			propjson["Title"sv].c_str(), UTF8ToTString(curPropType).c_str(), fullSize);
 	}
-	DebugProp_OutputString(_T("Properties final accumulated size is %zu.\n"), fullSize);
+	DebugProp_OutputString(_T("Accumulative size finalized at %zu.\n"), fullSize);
 
 #if !defined(NOPROPS) && EditorBuild
 	// This function estimates the size of a fresh edPtr without generating one.
-	// To check the above code is working, generate an actual fresh edPtr and see if it's different
+	// To check it's working, generate an actual fresh edPtr and see if it's different
 	if constexpr (DarkEdif::Properties::DebugProperties)
 	{
 		HGLOBAL data = DLL_UpdateEditStructure(Edif::SDK->mV, nullptr);
@@ -5614,18 +5561,15 @@ std::uint16_t DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON()
 
 		if (fullSize != actualResult)
 		{
-			MsgBox::Error(_T("GetEDITDATASizeFromJSON failed"),
-				_T("Mismatch of calculated initial EDITDATA and generated initial EDITDATA: calculated %zu bytes, but "
-				"the actual new EDITDATA was %zu bytes."), actualResult, fullSize
-			);
+			MsgBox::Error(_T("GetEDITDATASizeFromJSON failed"), _T("Mismatch of calculation and actual: calculated %zu bytes, but the actual new EDITDATA was %zu bytes."),
+				actualResult, fullSize);
 		}
 	}
 #endif
 	if (fullSize >= UINT16_MAX)
 	{
-		MsgBox::Error(_T("EDITDATA too large!"), _T("The JSON extension properties use more than %u bytes to store, and "
-			"are too large for Fusion. (%s)"), UINT16_MAX, JSON::LanguageName()
-		);
+		MsgBox::Error(_T("EDITDATA too large!"), _T("The JSON extension properties use more than %u bytes to store, and are too large for Fusion. (%s)"),
+			UINT16_MAX, JSON::LanguageName());
 	}
 
 	DebugProp_OutputString(_T("GetEDITDATASizeFromJSON: result is %zu bytes.\n"), fullSize);
@@ -5633,27 +5577,21 @@ std::uint16_t DarkEdif::DLL::Internal_GetEDITDATASizeFromJSON()
 	return (std::uint16_t)fullSize;
 }
 
-// Static definition; set during SDKClass::SDKClass()
+// =====
+// Get event number (CF2.5+ feature)
+// =====
+
+
+// Static definition; set during SDK::SDK()
 #ifdef _WIN32
-// True if Fusion 2.5 or Fusion 2.5+. False if Fusion 2.0. Set during SDK ctor.
+// True if Fusion 2.5. False if Fusion 2.0. Set during SDK ctor.
 bool DarkEdif::IsFusion25;
 // True if angle variables are degrees as floats, false if they are ints.
 // Ints are used in MMF2 non-Direct3D display modes.
 bool DarkEdif::IsHWAFloatAngles;
-bool DarkEdif::Windows::IsRunningUnderWine;
-bool DarkEdif::Windows::IsRunningInReactOS;
-DarkEdif::Windows::WinOSVersion DarkEdif::Windows::OSVersion;
+// True if running under Wine, false otherwise.
+bool DarkEdif::IsRunningUnderWine;
 #endif
-// Set during SDK startup, relates to current CPU emulation.
-// For what CPU is running as (e.g. Windows x64 running x86), then use preprocessor defines,
-// like #ifdef __arm__, __aarch64__, __x86_64__.
-DarkEdif::CPUArchType DarkEdif::CPUArch;
-// True if Fusion 2.5+. False if Fusion 2.5 or Fusion 2.0. Set during SDK ctor in editor, and just before Ext ctor in runtime.
-bool DarkEdif::IsFusion25Plus;
-
-// =====
-// Get event number (CF2.5+ feature)
-// =====
 
 // Returns the Fusion event number for this group. Works in CF2.5 and MMF2.0
 std::uint16_t DarkEdif::GetEventNumber(EventGroupMP * evg) {
@@ -5701,10 +5639,8 @@ int DarkEdif::GetCurrentFusionEventNum(const Extension * const ext)
 	}
 
 	return threadEnv->CallIntMethod(ext->javaExtPtr, getEventIDMethod);
-#elif defined(__APPLE__)
+#else // iOS
 	return DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, getCurrentFusionEventNum)(ext->objCExtPtr);
-#else
-	#error Unexpected platform
 #endif
 }
 
@@ -5716,9 +5652,9 @@ std::tstring DarkEdif::MakePathUnembeddedIfNeeded(const Extension * ext, const s
 #if _WIN32
 	std::tstring truePath(MAX_PATH + 1, _T(' '));
 #ifdef _UNICODE
-	if (Edif::SDK->mV->mvGetFileW(std::tstring(filePath).c_str(), truePath.data(), 0) == FALSE)
+	if (Edif::SDK->mV->GetFileW(std::tstring(filePath).c_str(), truePath.data(), 0) == FALSE)
 #else
-	if (Edif::SDK->mV->mvGetFileA(std::tstring(filePath).c_str(), truePath.data(), 0) == FALSE)
+	if (Edif::SDK->mV->GetFileA(std::tstring(filePath).c_str(), truePath.data(), 0) == FALSE)
 #endif
 		return _T(">mvGetFile returned false"s);
 	else // trim extra space
@@ -5742,10 +5678,8 @@ std::tstring DarkEdif::MakePathUnembeddedIfNeeded(const Extension * ext, const s
 	JavaAndCString newPath((jstring)threadEnv->CallObjectMethod(ext->javaExtPtr, getEventIDMethod, origPath.javaRef));
 	// Copy the C++ memory out into its own variable
 	const std::string truePath(newPath.str());
-#elif defined(__APPLE__)
-	const std::string truePath = DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, makePathUnembeddedIfNeeded)(ext->objCExtPtr, std::string(filePath).c_str());
 #else
-	#error Unexpected platform
+	const std::string truePath = DarkEdifObjCFunc(PROJECT_TARGET_NAME_UNDERSCORES_RAW, makePathUnembeddedIfNeeded)(ext->objCExtPtr, std::string(filePath).c_str());
 #endif
 	if (filePath != truePath)
 		LOGV(_T("File path extracted from \"%s\" to \"%s\".\n"), std::tstring(filePath).c_str(), truePath.c_str());
@@ -5757,6 +5691,8 @@ std::tstring DarkEdif::MakePathUnembeddedIfNeeded(const Extension * ext, const s
 // =====
 // Text conversion - definitions
 // =====
+
+#include <assert.h>
 
 #ifdef _WIN32
 // For Windows, TString can be Wide or ANSI.
@@ -5946,6 +5882,7 @@ std::wstring DarkEdif::TStringToWide(const std::tstring_view input) {
 #endif
 
 #ifdef __ANDROID__
+extern thread_local JNIEnv * threadEnv;
 static jobject getGlobalContext()
 {
 	jclass activityThread = threadEnv->FindClass("android/app/ActivityThread");
@@ -5981,11 +5918,14 @@ int DarkEdif::MessageBoxA(WindowHandleType hwnd, const TCHAR * text, const TCHAR
 	return 0;
 }
 
+void DarkEdif::BreakIfDebuggerAttached()
+{
+	raise(SIGINT);
+}
+
 void DarkEdif::SetDataBreakpoint(const void * memory, std::size_t size, DataBreakpointType dbt /* = DataBreakpointType::Write */)
 {
-	// Hardware breakpoints are not available in Android non-rooted.
-	// Your best bet is to do a hardware breakpoint inside VS/gdb or whatever native debugger you attach with.
-	// See perf app, and perf_event_open(); they require root, so I've not implemented them.
+	// Too Java-ridden.
 	LOGE(_T("SetDataBreakpoint not possible on Android.\n"));
 	(void)memory;
 	(void)size;
@@ -5993,218 +5933,13 @@ void DarkEdif::SetDataBreakpoint(const void * memory, std::size_t size, DataBrea
 	return;
 }
 
-// Inited in DarkEdif::Android::Init_Internals
-static jmethodID loadClassMethodID;
-static global<jobject> mainThreadClassLoader;
-static global<jclass> mainThreadClassLoaderClass;
-// Used so LOGF() can call LOGV() and maintain noreturn status
-static bool runningLOGF;
-
-// On Android, called by LOGF() and LogV(FATAL, ...) after logging
-[[noreturn]] static void AndroidFatalExit()
-{
-	// Flush in case console output is applicable
-	std::cout.flush();
-
-	// If we have a debugger, signal it
-	DarkEdif::BreakIfDebuggerAttached();
-
-	// Both of these raise SIGABRT and make a dump file, we either do with Java or via libc.
-	// If we have JNI access, abort with Java's FatalError()
-	if (threadEnv)
-		threadEnv->FatalError("Killed by extension " PROJECT_NAME ". Look at previous logcat entries from " PROJECT_TARGET_NAME_UNDERSCORES " for details.");
-	else
-		__android_log_write(ANDROID_LOG_FATAL, PROJECT_TARGET_NAME_UNDERSCORES, "Killed from unattached thread! Running exit.");
-
-	// This won't run, but any code-checker analysing if this func is actually noreturn will see that it is.
-	// FatalError doesn't return, but was in JNI too early before noreturn tagging was invented,
-	// so a code-checker might see it as returning.
-	std::abort();
-}
-
-[[noreturn]]
-void DarkEdif::LOGFInternal(const TCHAR* x, ...)
-{
-	// Prevent LogV(FATAL, x) aborting; we still log so any DE log intercepter can see it
-	runningLOGF = true;
-
-	va_list va;
-	va_start(va, x);
-	LogV(DARKEDIF_LOG_FATAL, x, va);
-	va_end(va);
-
-	// Final log and kills app, doesn't return
-	AndroidFatalExit();
-}
-
-namespace DarkEdif::Android
-{
-	// Static definitions
-	jweak AppContext, MMFRuntimeInst;
-	global<jclass> AppContextClass, MMFRuntimeInstClass;
-	int AppTargetAPI, CurrentDeviceAPI;
-
-	static jmethodID hasGrantedMethodID;
-
-#ifdef DARKEDIF_SIGNAL_HANDLERS
-	void SetupSignalHandlers(const char *);
-	void RemoveSignalHandlers();
-#endif // DARKEDIF_SIGNAL_HANDLERS
-
-	void Init_Internals()
-	{
-		assert(!hasGrantedMethodID);
-		if (hasGrantedMethodID)
-			return;
-		// MMFRuntime inst grab via static lookup of MMFRuntime, then MMFRuntime.inst read
-		// MMFRuntime is flavor of Android AppActivity
-		jclass mmfRuntimeClass = threadEnv->FindClass("Runtime/MMFRuntime");
-		JNIExceptionCheck();
-		MMFRuntimeInstClass = global(mmfRuntimeClass, "DarkEdif::Android::MMFRuntimeInstClass");
-		jfieldID mmfRuntimeInstFieldID = threadEnv->GetStaticFieldID(mmfRuntimeClass, "inst", "LRuntime/MMFRuntime;");
-		JNIExceptionCheck();
-		jobject mmfRuntimeInst = threadEnv->GetStaticObjectField(mmfRuntimeClass, mmfRuntimeInstFieldID);
-		JNIExceptionCheck();
-		MMFRuntimeInst = threadEnv->NewWeakGlobalRef(mmfRuntimeInst);
-		assert(MMFRuntimeInst);
-
-		// Get AppContext from MMFRuntime.inst; it is stored inside a WeakReference
-		jfieldID appContextFieldID = threadEnv->GetStaticFieldID(mmfRuntimeClass, "appContext", "Ljava/lang/ref/WeakReference;");
-		JNIExceptionCheck();
-		jobject appContextWeakHolder = threadEnv->GetStaticObjectField(mmfRuntimeClass, appContextFieldID);
-		JNIExceptionCheck();
-		// Extract the inner AppContext jobject from inside MMFRuntime.inst's WeakReference
-		jclass weakRef = threadEnv->GetObjectClass(appContextWeakHolder);
-		JNIExceptionCheck();
-		jmethodID weakRefGetMethodID = threadEnv->GetMethodID(weakRef, "get", "()Ljava/lang/Object;");
-		JNIExceptionCheck();
-		jobject appContext = threadEnv->CallObjectMethod(appContextWeakHolder, weakRefGetMethodID);
-		JNIExceptionCheck();
-		AppContext = threadEnv->NewWeakGlobalRef(appContext);
-		JNIExceptionCheck();
-		AppContextClass = global(threadEnv->GetObjectClass(AppContext), "DarkEdif::Android::AppContext");
-
-		// Get Target SDK from MMFRuntime.inst via targetAPI static int
-		jfieldID targetAPIFieldID = threadEnv->GetStaticFieldID(mmfRuntimeClass, "targetApi", "I");
-		JNIExceptionCheck();
-		AppTargetAPI = threadEnv->GetStaticIntField(mmfRuntimeClass, targetAPIFieldID);
-		JNIExceptionCheck();
-		assert(AppTargetAPI > 0);
-
-		// Get Device API via android_get_device_api_level() (API 24+), or grab via static int android.os.Build.VERSION.SDK_INT
-		void* lib = dlopen("libc.so", RTLD_NOLOAD | RTLD_NOW);
-		assert(lib);
-		const int(*device_api_func)() = (decltype(device_api_func))dlsym(lib, "android_get_device_api_level");
-		int ret;
-		if (!device_api_func || (ret = device_api_func()) == __ANDROID_API_FUTURE__)
-		{
-			// VERSION is a nested class within android.os.Build (hence "$" rather than "/")
-			jclass versionClass = threadEnv->FindClass("android/os/Build$VERSION");
-			JNIExceptionCheck();
-			jfieldID sdkIntFieldID = threadEnv->GetStaticFieldID(versionClass, "SDK_INT", "I");
-			JNIExceptionCheck();
-			ret = threadEnv->GetStaticIntField(versionClass, sdkIntFieldID);
-			JNIExceptionCheck();
-		}
-		dlclose(lib);
-		assert(ret > 0 && ret < 100);
-		CurrentDeviceAPI = ret;
-
-		hasGrantedMethodID = threadEnv->GetMethodID(MMFRuntimeInstClass, "hasPermissionGranted", "(Ljava/lang/String;)Z");
-		JNIExceptionCheck();
-
-		// Used to swap the system class loader to app-level class loader, see Edif::Runtime::AttachJVMAccessForThread().
-		// https://developer.android.com/ndk/guides/jni-tips#faq:-why-didnt-findclass-find-my-class
-		mainThreadClassLoaderClass = global(threadEnv->FindClass("java/lang/ClassLoader"), "Main thread ClassLoader class");
-		// Get class of class (java/lang/Class), then get classLoader from it
-		jclass classClass = threadEnv->GetObjectClass(MMFRuntimeInstClass);
-		JNIExceptionCheck();
-		jmethodID getClassLoaderMethod = threadEnv->GetMethodID(classClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
-		JNIExceptionCheck();
-		mainThreadClassLoader = global(threadEnv->CallObjectMethod(MMFRuntimeInstClass, getClassLoaderMethod), "Main thread ClassLoader object");
-
-		// From the class loader, get the loadClass method
-		// findClass will work too, but only if thread already constructed that class
-		loadClassMethodID = threadEnv->GetMethodID(mainThreadClassLoaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
-		JNIExceptionCheck();
-		// Discard classClass
-
-#ifdef DARKEDIF_SIGNAL_HANDLERS
-		SetupSignalHandlers("Main Thread");
-#endif // DARKEDIF_SIGNAL_HANDLERS
-	}
-
-	bool HasPermissionGranted(std::string_view permString)
-	{
-		assert(hasGrantedMethodID);
-		assert(!permString.empty());
-		std::string perm(permString);
-		if (perm.find('.') == std::string::npos)
-			perm.insert(0, "android.permission."sv);
-		jstring jstr = CStrToJStr(perm.c_str());
-		bool granted = threadEnv->CallBooleanMethod(DarkEdif::Android::MMFRuntimeInst, hasGrantedMethodID, jstr);
-		JNIExceptionCheck();
-		return granted;
-	}
-}
-
-jclass DE_JNIEnv::FindClass(const char* name) {
-	// Non-null, non-blank name required
-	if (!name || !*name)
-		LOGF("FindClass passed a null or blank class name.\n");
-
-#ifdef _DEBUG
-	// Fully qualified name is not a.b.c, it's a/b/c
-	const std::string_view chk(name);
-	if (chk.find('.') != std::string_view::npos)
-		LOGF("FindClass passed an invalid format name \"%s\", Java expects slash-delimited.\n", name);
-
-	// Only time L-; is part of it is when it's typed array of class:
-	// "[Ljava/lang/String;" for string[]
-	// "[[Ljava/lang/String;" for string[][]
-	// Standard arrays are "[I"
-	const bool isArr = chk[0] == '[';
-	// If it starts with 'L', it's wrong; if it doesn't and has a ';' anyway, it's wrong
-	if (chk[0] == 'L' || (!isArr && chk.rfind(';') != std::string_view::npos))
-		LOGF("FindClass passed an invalid format name \"%s\", Java doesn't expect L; format outside of typed array.\n", name);
-	// else it's an array, so it's either got no L after [ or it ends with a ;
-	else if (isArr)
-	{
-		const std::size_t shouldBeL = chk.find_first_not_of('['); // npos is idiot check for "[[["
-		if (shouldBeL == std::string_view::npos || (chk[shouldBeL] != 'L') || chk.back() != ';')
-			LOGF("FindClass passed an invalid typed-array format \"%s\".\n", name);
-	}
-#endif // _DEBUG
-
-	// Main thread: use base FindClass.
-	if (std::this_thread::get_id() == DarkEdif::MainThreadID)
-		return JNIEnv::FindClass(name);
-
-	// Pre-requisite check
-	assert(mainThreadClassLoader && loadClassMethodID);
-
-	// If it's not valid UTF-8, then the user playing games
-	jstring className = NewStringUTF(name);
-	if (!className)
-		LOGF("Couldn't translate class name in FindClass, invalid UTF-8. Name: \"%s\", error: %s", name, GetJavaExceptionStr().c_str());
-
-	LOGV("FindClass searching for name \"%s\".", name);
-
-	// Invoke Java's ClassLoader::loadClass(className) method
-	jclass cls = (jclass)CallObjectMethod(mainThreadClassLoader, loadClassMethodID, className);
-	DeleteLocalRef(className);
-	if (!cls)
-		LOGW("FindClass didn't find class by name \"%s\".", name);
-	return cls; // Ignore null and any possible exceptions, vanilla FindClass behavior
-}
-
-jclass DE_JNIEnv::DefineClass(const char*, jobject, const jbyte*, jsize)
-{
-	LOGF("Cannot use DefineClass; Android OS doesn't support it.");
-	return NULL;
-}
-
 #elif defined(_WIN32)
+
+void DarkEdif::BreakIfDebuggerAttached()
+{
+	if (IsDebuggerPresent())
+		DebugBreak();
+}
 
 void DarkEdif::SetDataBreakpoint(const void* memory, std::size_t size, DataBreakpointType dbt /* = DataBreakpointType::Write */)
 {
@@ -6301,12 +6036,37 @@ void DarkEdif::LOGFInternal(PrintFHintInside const TCHAR * x, ...)
 	DarkEdif::MsgBox::Error(_T("Fatal error"), _T("%s"), buf);
 	std::abort();
 }
-#elif defined(__APPLE__)
+#else // APPLE
 
 #include <unistd.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/sysctl.h>
+
+void DarkEdif::BreakIfDebuggerAttached()
+{
+	// Taken from https://stackoverflow.com/a/27254064
+	static bool debuggerIsAttached = false;
+
+	static dispatch_once_t debuggerPredicate;
+	dispatch_once(&debuggerPredicate, ^{
+		struct kinfo_proc info;
+		size_t info_size = sizeof(info);
+		int name[4] { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() }; // from unistd.h, included by Foundation
+
+		if (sysctl(name, 4, &info, &info_size, NULL, 0) == -1)
+		{
+			LOGE("DarkEdif::BreakIfDebuggerAttached() couldn't call sysctl(): %s. Assuming true.", strerror(errno));
+			debuggerIsAttached = true;
+		}
+
+		if (!debuggerIsAttached && (info.kp_proc.p_flag & P_TRACED) != 0)
+			debuggerIsAttached = true;
+	});
+
+	if (debuggerIsAttached)
+		__builtin_trap();
+}
 
 void DarkEdif::SetDataBreakpoint(const void* memory, std::size_t size, DataBreakpointType dbt /* = DataBreakpointType::Write */)
 {
@@ -6438,75 +6198,15 @@ void DarkEdif::LOGFInternal(PrintFHintInside const TCHAR * x, ...)
 	va_end(va);
 	exit(EXIT_FAILURE);
 }
-#else
-	#error Unexpected platform
 #endif
 
 
 // ============================================================================
-// DEBUGGER (Native)
-// ============================================================================
-
-bool DarkEdif::IsDebuggerAttached()
-{
-#ifdef _WIN32
-	// Call WinAPI's detection func
-	return ::IsDebuggerPresent();
-#else // non-Windows
-#ifdef __ANDROID__
-	std::ifstream status("/proc/self/status");
-	if (!status.is_open())
-		LOGE(_T("Couldn't detect debugger: self status open had error %d\n"), errno);
-	else
-	{
-		std::string line;
-		constexpr std::string_view tracerPidStr = "TracerPid:"sv;
-		while (std::getline(status, line))
-			if (DarkEdif::SVComparePrefix(line, tracerPidStr))
-				return std::stoi(line.substr(10)) != 0;
-		// if no match, fall thru
-	}
-#elif defined(__APPLE__)
-	// Apple is heavily sandboxed. This solution seems like it should work on non-jailbroken iOS.
-	// Other possible alternatives for Apple: getppid() != 1 or isatty(STDERR_FILENO)
-	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
-	struct kinfo_proc info;
-	info.kp_proc.p_flag = 0;
-	size_t size = sizeof(info);
-
-	if (!sysctl(mib, 4, &info, &size, nullptr, 0))
-		return (info.kp_proc.p_flag & P_TRACED) != 0;
-	LOGE(_T("Couldn't detect debugger: sysctl() returned error %d\n"), errno);
-#else
-	#error Unexpected platform
-#endif
-
-#ifdef _DEBUG
-	// If debug, if debugger detect fails, we'll assume a debugger is present.
-	// If not, the app will make an uncaught signal and OS will normally coredump (in Windows terms, minidump).
-	return true;
-#else // not Debug
-	// In release, if debugger detect fails, we'll assume a debugger is not present.
-	return false;
-#endif // Release
-#endif // non-Windows
-}
-
-void DarkEdif::BreakIfDebuggerAttached()
-{
-	if (!IsDebuggerAttached())
-		return;
-#ifdef _WIN32
-	__debugbreak(); // DebugBreak() requires system symbols
-#else
-	raise(SIGTRAP); // SIGTRAP will terminate process if no handler
-#endif
-}
-
-
-// ============================================================================
+//
 // DEBUGGER (Interaction with Fusion debugger)
+//
 // ============================================================================
+
 #if USE_DARKEDIF_FUSION_DEBUGGER
 
 namespace DarkEdif
@@ -6517,22 +6217,18 @@ namespace DarkEdif
 
 	struct FusionDebuggerAdmin { };
 	void FusionDebugger::AddItemToDebugger(
-		const std::tstring_view, const TCHAR *,
-		void (*)(Extension *const, std::tstring &),
-		bool (*)(Extension *const, std::tstring &),
-		std::size_t, const char *
+		void (*getLatestFromExt)(Extension *const, std::tstring &),
+		bool (*saveUserInputToExt)(Extension *const, std::tstring &),
+		size_t, const char *
 	) { /* no op in runtime */ }
 	void FusionDebugger::AddItemToDebugger(
-		const std::tstring_view, int,
 		int (*)(Extension *const),
-		bool (*)(Extension *const, int&),
-		std::size_t, const char *) { /* no op in runtime */ }
+		bool (*)(Extension *const, int),
+		size_t, const char *) { /* no op in runtime */ }
 	void FusionDebugger::UpdateItemInDebugger(
-		const char *, const std::tstring_view &) { /* no op in runtime */ }
+		const char *, int) { /* no op in runtime */ }
 	void FusionDebugger::UpdateItemInDebugger(
-		const char *, const int) { /* no op in runtime */ }
-	void FusionDebugger::DisableAutoDialogForItem(const char*) { /* no op in runtime */ }
-	void FusionDebugger::CF25PlusLog(PrintFHintInside const TCHAR * const, ...) { /* no op in runtime */ }
+		const char *, const TCHAR *) { /* no op in runtime */ }
 	FusionDebugger::FusionDebugger(Extension *const) { /* runtime debugger not used */ }
 
 #else // It's editor build
@@ -6540,101 +6236,69 @@ namespace DarkEdif
 	struct FusionDebuggerAdmin
 	{
 		inline std::uint16_t * GetDebugTree(Extension *const ext) {
-			DieIfCallerIsNotMainThread("FusionDebugger");
 			return ext->FusionDebugger.GetDebugTree();
 		}
 		inline void StartEditForItemID(Extension *const ext, int debugItemID) {
-			DieIfCallerIsNotMainThread("FusionDebugger");
 			ext->FusionDebugger.StartEditForItemID(debugItemID);
 		}
 		inline void GetDebugItem(Extension *const ext, TCHAR *writeTo, int debugItemID) {
-			DieIfCallerIsNotMainThread("FusionDebugger");
 			ext->FusionDebugger.GetDebugItemFromCacheOrExt(writeTo, debugItemID);
 		}
 	};
 
 	std::uint16_t *FusionDebugger::GetDebugTree() {
-		DieIfCallerIsNotMainThread("FusionDebugger");
 		return debugItemIDs.data();
 	}
-#ifndef _UNICODE
-	static constexpr std::tstring_view ellipse("..."sv);
-#else
-	static constexpr std::tstring_view ellipse(L"…"sv);
-#endif
 	void FusionDebugger::StartEditForItemID(int debugItemID)
 	{
-		DieIfCallerIsNotMainThread("FusionDebugger");
 		if (debugItemID < 0 || (std::uint16_t)debugItems.size() < debugItemID)
 			throw std::exception("Couldn't find debug ID in Fusion debugger list.");
 		auto &di = debugItems[debugItemID];
 
 		EditDebugInfo edi = {};
-#ifndef _UNICODE
-		// Last build of Fusion 2.0 Unicode (258.2) reads garbage if you are ANSI ext and pass null for Title
-		// Being a Unicode ext, or using Fusion 2.0 ANSI or CF2.5 works fine
-		if (!DarkEdif::IsFusion25 && mvIsUnicodeVersion(Edif::SDK->mV))
-			edi.Title = di.isInt ? "Please enter a new number" : "Please enter a new text";
-#endif
-
 		if (di.isInt)
 		{
 			if (!di.intStoreDataToExt)
-				throw std::runtime_error("Item not editable.");
-
+				throw std::exception("Item not editable.");
 			edi.value = di.cachedInt;
-			if (di.writerFuncHasOwnDialog || ext->Runtime.EditInteger(&edi) == IDOK)
+			long ret = ext->Runtime.EditInteger(&edi);
+			if (ret == IDOK)
 			{
-				// If edit accepted
-				if (di.intStoreDataToExt(ext, edi.value))
+				int oldInteger = di.cachedInt;
+				di.cachedInt = edi.value;
+
+				if (!di.intStoreDataToExt(ext, edi.value))
 				{
-					di.cachedText = di.prefix + std::to_tstring(di.cachedInt);
-					di.cachedInt = edi.value;
+					di.cachedInt = oldInteger;
+					di.nextRefreshTime = GetTickCount64();
 				}
-
-				// Mark for redrawing the item in debugger, accepted or not
-				di.nextRefreshTime = GetTickCount64();
 			}
-			return;
-		}
-		// else text
 
-		if (!di.textStoreDataToExt)
-			throw std::runtime_error("Item not editable.");
-
-		std::tstring buff(di.cachedText, di.prefix.size());
-		buff.resize(DB_BUFFERSIZE);
-		edi.text = buff.data();
-		edi.lText = DB_BUFFERSIZE - 1;
-		if (di.writerFuncHasOwnDialog || ext->Runtime.EditText(&edi) == IDOK)
-		{
-			// If user input is too long, we pass as-is, and trim it after ext sees full length
-			// But if user input was short enough, but ext made it too long, we get mad at ext dev
-			const bool userInputWasTooLong = !di.writerFuncHasOwnDialog && buff.size() + di.prefix.size() >= DB_EDITABLE;
-			// Edit accepted
-			if (di.textStoreDataToExt(ext, buff))
-				ClipText(di, buff, userInputWasTooLong);
-			// Mark for redrawing the item in debugger, accepted or not
-			di.nextRefreshTime = GetTickCount64();
 		}
-	}
-	void FusionDebugger::ClipText(DebugItem &di, std::tstring newText, bool fromUserInput)
-	{
-		// Fusion mandates a max text size that can be passed to debugger
-		if (di.prefix.size() + newText.size() > DB_BUFFERSIZE - 1)
+		else
 		{
-			// If ext dev wrote too long text, not the Fusion user, then get upset
-			if (!fromUserInput)
-				LOGF(_T("Text passed to Fusion debugger item is too long."));
-			newText.replace(DB_BUFFERSIZE - 1 - ellipse.size() - di.prefix.size(), std::tstring::npos, ellipse);
+			if (!di.textStoreDataToExt)
+				throw std::exception("Item not editable.");
+			edi.text = di.cachedText.data();
+			di.cachedText.resize(_tcslen(edi.text));
+			edi.lText = di.cachedText.size();
+			long ret = ext->Runtime.EditText(&edi);
+			if (ret == IDOK)
+			{
+				std::tstring oldText = di.cachedText;
+				di.cachedText = edi.text;
+				if (!di.textStoreDataToExt(ext, di.cachedText))
+				{
+					di.cachedText = oldText;
+					di.nextRefreshTime = GetTickCount64();
+				}
+			}
 		}
-		di.cachedText.replace(di.prefix.size(), std::tstring::npos, newText);
 	}
 	void FusionDebugger::GetDebugItemFromCacheOrExt(TCHAR *writeTo, int debugItemID)
 	{
-		DieIfCallerIsNotMainThread("FusionDebugger");
 		if (debugItemID < 0 || debugItemID >= (std::uint16_t)debugItems.size())
-			throw std::runtime_error("Couldn't find debug ID in Fusion debugger list.");
+			throw std::exception("Couldn't find debug ID in Fusion debugger list.");
 
 		// Reader function exists, and timer for refreshing (if it exists) has expired
 		auto &di = debugItems[debugItemID];
@@ -6642,259 +6306,110 @@ namespace DarkEdif
 			(!di.refreshMS || GetTickCount64() >= di.nextRefreshTime))
 		{
 			if (di.isInt)
-			{
 				di.cachedInt = di.intReadFromExt(ext);
-				di.cachedText = di.prefix + std::to_tstring(di.cachedInt);
-			}
 			else
 			{
-				std::tstring buff(di.cachedText, di.prefix.size());
-				di.textReadFromExt(ext, buff);
-				ClipText(di, buff);
+				di.textReadFromExt(ext, di.cachedText);
+				if (di.cachedText.size() > 255)
+				{
+#ifndef _UNICODE
+					const std::tstring ellipse("...");
+#else
+					const std::tstring ellipse(L"…");
+#endif
+					di.cachedText.resize(255 - ellipse.size());
+					di.cachedText += ellipse;
+				}
 			}
-			if (di.refreshMS && di.refreshMS != SIZE_MAX)
+			if (di.refreshMS)
 				di.nextRefreshTime = GetTickCount64() + di.refreshMS;
 		}
-		_tcscpy_s(writeTo, DB_BUFFERSIZE, di.cachedText.c_str());
+		_tcscpy_s(writeTo, 256U, di.cachedText.c_str());
 	}
 
 	void FusionDebugger::AddItemToDebugger(
-		// Text prefix for text - will not change, can be blank
-		const std::tstring_view prefix,
-		// Initial text of item - if NULL, reader will be called
-		const TCHAR * initialText,
 		// Supply NULL if it will not ever change.
 		void (*getLatestFromExt)(Extension *const ext, std::tstring &writeTo),
 		// Supply NULL if not editable. In function, return true if cache should be updated, false if edit attempt was not accepted.
 		bool (*saveUserInputToExt)(Extension *const ext, std::tstring &newValue),
 		// Supply 0 if no caching should be used, otherwise will re-call reader().
-		std::size_t refreshMS,
+		size_t refreshMS,
 		// Supply NULL if not removable. Case-sensitive name, used for removing from Fusion debugger if needed.
 		const char *userSuppliedName
 	) {
-		DieIfCallerIsNotMainThread("FusionDebugger");
-		if ((!initialText || !*initialText) && !getLatestFromExt)
-			throw std::runtime_error("Initial text cannot be null or blank if uneditable");
 		if (debugItems.size() == 127)
-			throw std::runtime_error("Too many items added to Fusion debugger.");
-		if (userSuppliedName && std::any_of(debugItems.cbegin(), debugItems.cend(), [=](const DebugItem& d) { return d.DoesUserSuppliedNameMatch(userSuppliedName); }))
-			throw std::runtime_error("Name already in use. Must be unique");
-		if (prefix.size() > 40) // Prefix isn't the value, shouldn't be long
-			throw std::runtime_error("Text prefix too long");
+			throw std::exception("Too many items added to Fusion debugger.");
 
-		DebugItem& newItem = debugItems.emplace_back(DebugItem(prefix, initialText, getLatestFromExt, saveUserInputToExt, refreshMS, userSuppliedName));
-
-		// Load initial text via reader
-		if ((!initialText || !*initialText) && getLatestFromExt)
-		{
-			std::tstring buff(newItem.cachedText, newItem.prefix.size());
-			getLatestFromExt(ext, buff);
-			newItem.cachedText = newItem.prefix + buff;
-			ClipText(newItem, buff, false);
-		}
-
+		debugItems.push_back(DebugItem(getLatestFromExt, saveUserInputToExt, refreshMS, userSuppliedName));
 		// End it with DB_END, and second-to-last item is the new debug item ID
 		debugItemIDs.push_back(DB_END);
-		// If the item is editable, set the DB_EDITABLE flag
 		debugItemIDs[debugItemIDs.size() - 2] = (((std::uint16_t)debugItems.size()) - 1) | (saveUserInputToExt != NULL ? DB_EDITABLE : 0);
 	}
 
 	void FusionDebugger::AddItemToDebugger(
-		// Text prefix for int - will not change. This is the "Something describing: " part of text.
-		const std::tstring_view prefix,
-		// Initial int value
-		const int initialInt,
 		// Supply NULL if it will not ever change.
 		int (*getLatestFromExt)(Extension *const ext),
 		// Supply NULL if not editable. In function, return true if cache should be updated, false if edit attempt was not
-		// The text parameter passed must be edited to new int description
-		bool (*saveUserInputToExt)(Extension *const ext, int& newValue),
+		bool (*saveUserInputToExt)(Extension *const ext, int newValue),
 		// Supply 0 if no caching should be used, otherwise will re-call reader() every time Fusion requests.
-		std::size_t refreshMS,
+		size_t refreshMS,
 		// Supply NULL if not removable. Case-sensitive name, used for removing from Fusion debugger if needed.
 		const char *userSuppliedName
 	) {
-		DieIfCallerIsNotMainThread("FusionDebugger");
-		if (prefix.empty())
-			throw std::runtime_error("Int prefix cannot be blank");
-		if (prefix.size() > DB_BUFFERSIZE - 12) // 11 is length of min int32, 1 is for null
-			throw std::runtime_error("Int prefix too long");
 		if (debugItems.size() == 127)
-			throw std::runtime_error("Too many items added to Fusion debugger");
-		if (userSuppliedName && std::any_of(debugItems.cbegin(), debugItems.cend(), [=](const DebugItem &d) { return d.DoesUserSuppliedNameMatch(userSuppliedName); }))
-			throw std::runtime_error("Name already in use. Must be unique");
+			throw std::exception("too many items added to Fusion debugger");
 
-		debugItems.push_back(DebugItem(prefix, initialInt, getLatestFromExt, saveUserInputToExt, refreshMS, userSuppliedName));
+		if (userSuppliedName && std::any_of(debugItems.cbegin(), debugItems.cend(), [=](const DebugItem &d) { return d.DoesUserSuppliedNameMatch(userSuppliedName); }))
+			throw std::exception("name already in use. Must be unique");
+
+		debugItems.push_back(DebugItem(getLatestFromExt, saveUserInputToExt, refreshMS, userSuppliedName));
 		// End it with DB_END, and second-to-last item is the new debug item ID
 		debugItemIDs.push_back(DB_END);
-		// If the item is editable, set the DB_EDITABLE flag
 		debugItemIDs[debugItemIDs.size() - 2] = (((std::uint16_t)debugItems.size()) - 1) | (saveUserInputToExt != NULL ? DB_EDITABLE : 0);
 	}
 
-	void FusionDebugger::UpdateItemInDebugger(const char *userSuppliedName, int newValue)
-	{
-		DieIfCallerIsNotMainThread("FusionDebugger");
-		const auto it = std::find_if(debugItems.begin(), debugItems.end(),
-			[userSuppliedName](const auto& di) { return di.DoesUserSuppliedNameMatch(userSuppliedName); });
-		if (it != debugItems.end())
+	void FusionDebugger::UpdateItemInDebugger(
+		const char *userSuppliedName, int newValue
+	) {
+		for (std::size_t i = 0; i < debugItems.size(); ++i)
 		{
-			if (!it->isInt)
-				throw std::runtime_error("Fusion debugger item is text, not int type");
-			it->cachedInt = newValue;
-			it->cachedText.replace(it->prefix.size(), std::tstring::npos, std::to_tstring(newValue));
+			if (debugItems[i].DoesUserSuppliedNameMatch(userSuppliedName))
+			{
+				if (debugItems[i].isInt)
+					debugItems[i].cachedInt = newValue;
+				else
+					throw std::exception("Fusion debugger item is text, not int type");
+				return;
+			}
 		}
 	}
 
-	void FusionDebugger::UpdateItemInDebugger(const char *userSuppliedName, const std::tstring_view &newText)
-	{
-		DieIfCallerIsNotMainThread("FusionDebugger");
-		if (!userSuppliedName)
-			throw std::runtime_error("Name cannot be null");
+	void FusionDebugger::UpdateItemInDebugger(
+		const char *userSuppliedName, const TCHAR *newText
+	) {
+		if (!newText)
+			throw std::exception("null not allowed");
 
-		const auto it = std::find_if(debugItems.begin(), debugItems.end(),
-			[userSuppliedName](const auto& di) { return di.DoesUserSuppliedNameMatch(userSuppliedName); });
-		if (it != debugItems.end())
+		for (std::size_t i = 0; i < debugItems.size(); ++i)
 		{
-			if (it->isInt)
-				throw std::runtime_error("Fusion debugger item is int, not text type");
-			ClipText(*it, std::tstring(newText), false);
+			if (debugItems[i].DoesUserSuppliedNameMatch(userSuppliedName))
+			{
+				if (debugItems[i].isInt)
+					throw std::runtime_error("Fusion debugger item is text, not int type");
+				else
+					debugItems[i].cachedText = newText;
+				return;
+			}
 		}
 	}
 
-	void FusionDebugger::DisableAutoDialogForItem(const char* userSuppliedName) {
-		DieIfCallerIsNotMainThread("FusionDebugger");
-		if (!userSuppliedName)
-			throw std::runtime_error("Name cannot be null");
-		const auto it = std::find_if(debugItems.begin(), debugItems.end(),
-			[userSuppliedName](const auto& di) { return di.DoesUserSuppliedNameMatch(userSuppliedName); });
-		if (it != debugItems.end())
-		{
-			assert(it->writerFuncHasOwnDialog); // Don't set twice
-			if (it->isInt ? it->intStoreDataToExt == NULL : it->textStoreDataToExt == NULL)
-				LOGF(_T("FusionDebugger error: DisableAutoDialog can only be used with item that has a writer function.\n"));
-			it->writerFuncHasOwnDialog = false;
-		}
-	}
-
-	void FusionDebugger::CF25PlusLog(PrintFHintInside const TCHAR* text, ...)
-	{
-		DieIfCallerIsNotMainThread("FusionDebugger");
-
-		// Null input not allowed
-		if (!text)
-			LOGF(_T("Null pointer passed"));
-
-		// No text to write, or not CF2.5+, or CF2.5+ debugger isn't open
-		if (!*text || !CF25PlusEditBoxHandle)
-			return;
-
-		int numChars = 0;
-		std::tstring buf(1024, _T('\0'));
-		va_list va;
-		va_start(va, text);
-
-		// This is a lazy catch to prevent a crash
-		try {
-			numChars = _vstprintf_s(buf.data(), buf.size(), text, va);
-		}
-		catch (...) {}
-		va_end(va);
-
-		// Error occurred in the format: die with message box and log
-		if (numChars < 0)
-			LOGF(_T("Invalid data passed to %s, format \"%s\"."), _T("") __FUNCTION__, text);
-
-		// If numChars is 0, then could be a %s with blank data. Anyway, nothing to append.
-		if (numChars == 0)
-			return;
-		buf.resize(numChars);
-
-		// Newlines in text must be CRLF
-		for (std::size_t i = buf.find_first_of(_T("\r\n"sv)); i != std::tstring::npos; i = buf.find_first_of(_T("\r\n"sv), i + 1))
-		{
-			// LF by itself; insert CR
-			if (buf[i] == _T('\n'))
-				buf.insert(i++, 1, _T('\r'));
-			// CR by itself, insert LF
-			else if (buf[i] == _T('\r') && (++i == buf.size() || buf[i] != _T('\n')))
-				buf.insert(i, 1, _T('\n'));
-		}
-
-		// Always end on a newline
-		if (!EndsWith(buf, _T("\r\n"sv), false))
-			buf += _T("\r\n"sv);
-
-		// To not make this ANSI ext clobber the debugger's text with replacement characters,
-		// we always talk to CF2.5+ with Wide characters
-
-		// Move caret to end of Fusion debugger text
-		int curTextLen = GetWindowTextLengthW(CF25PlusEditBoxHandle);
-		// On error, default to passing -1, -1, which resets caret
-		if (!curTextLen && GetLastError() == 0)
-			curTextLen = -1;
-		SendMessageW(CF25PlusEditBoxHandle, EM_SETSEL, (WPARAM)curTextLen, (LPARAM)curTextLen);
-
-#ifdef _UNICODE
-		SendMessageW(CF25PlusEditBoxHandle, EM_REPLACESEL, FALSE, (LPARAM)buf.c_str());
-#else
-		const std::wstring wideBuf = TStringToWide(buf);
-		SendMessageW(CF25PlusEditBoxHandle, EM_REPLACESEL, FALSE, (LPARAM)wideBuf.c_str());
-#endif
-	}
-
-	FusionDebugger::FusionDebugger(Extension *const ext) : ext(ext)
-	{
-		DieIfCallerIsNotMainThread("FusionDebugger");
+	FusionDebugger::FusionDebugger(Extension *const ext) : ext(ext) {
 		// due to DB_EDITABLE flag being 0x80 in db value IDs, or 128, we can't have more than 128 editable properties.
 		// DB IDs are 16-bit, so it might be possible to skip all IDs with 0x80's and use IDs 0-127 then 256-383, etc,
 		// leaving 0x80 bit untouched, but haven't tested that.
 		debugItems.reserve(128);
 		debugItemIDs.reserve(129);
 		debugItemIDs.push_back(DB_END);
-
-		// We init here, because FusionDebugger is created with CreateRunObject.
-		// Edif::Init() is too early; the window hasn't been created yet.
-		if (!CF25PlusEditBoxHandleSearched)
-		{
-			// Do not repeat the search; we don't want every ext instance hunting
-			CF25PlusEditBoxHandleSearched = true;
-
-			// Not CF2.5+, or not Run App
-			if (!IsFusion25Plus && RunMode != MFXRunMode::RunApplication)
-				return;
-
-			// If CF25+, look for CF2.5+ debugger window's text box, which has ID 1012
-			static constexpr int dbEditBoxID = 1012;
-
-			struct findCtx {
-				const DWORD pid = GetCurrentProcessId(); // input
-				HWND logEdit = nullptr; // output
-			} ctx;
-
-			// Spin up window enumeration callback
-			// The debugger window is owned by the main window, but is not a child of it, so there's no direct lookup
-			EnumThreadWindows(GetCurrentThreadId(),
-				static_cast<BOOL(__stdcall*)(HWND, LPARAM)>([](HWND hWnd, LPARAM lp) -> BOOL {
-					findCtx* const ctx = reinterpret_cast<findCtx*>(lp);
-					DWORD pid;
-					GetWindowThreadProcessId(hWnd, &pid);
-					LOGI(_T("Got window ID ") DE_0xPRIXPTR ", pid %i.\n", hWnd, pid);
-					// Is window correct process (Fusion)?
-					if (pid == ctx->pid)
-					{
-						// Is text box found in that window?
-						const HWND edit = GetDlgItem(hWnd, dbEditBoxID);
-						if (edit) {
-							ctx->logEdit = edit;
-							return FALSE; // stop window enum, found edit box of debugger
-						}
-					}
-					return TRUE; // continue window enum
-				}), reinterpret_cast<LPARAM>(&ctx)
-			);
-
-			CF25PlusEditBoxHandle = ctx.logEdit;
-		}
 	}
 #endif // EditorBuild
 }
@@ -6933,152 +6448,7 @@ void FusionAPI EditDebugItem(RUNDATA *rdPtr, int id)
 
 #endif // USE_DARKEDIF_FUSION_DEBUGGER
 
-#if defined (_WIN32) && !defined(NOPROPS)
-// Called by Fusion edittime and runtime, requesting IDs used in the element banks (image bank, font bank)
-// @remarks There are only object property types for images and fonts, but there are banks
-//			for samples, collision masks and image HWA textures as well; see BK_XX enum in Cnpdll.h
-int FusionAPI EnumElts(mv* mV, EDITDATA* edPtr, ENUMELTPROC enumProc, ENUMELTPROC undoProc, LPARAM p1, LPARAM p2)
-{
-#pragma DllExportHint
-	LOGV(_T("Call to %s with edPtr %p.\n"), _T(__FUNCTION__), edPtr);
 
-	// Note from Yves that the textual font properties - that is, TEXT_OEFLAG_EXTENSION,
-	// GetTextFont(), do not need their fonts enumed here, they are automatically grabbed during build.
-	//
-	// Direct3D 11 apps:	All LOGFONT used by TEXT_OEFLAG_EXTENSION automatically stored.
-	//						Only TTF fonts are supported by D3D11.
-	// Direct3D 8 + 9 apps: Will need to use Font Embed object, the one for Windows.
-	//						It's manual: you embed the font yourself in Data Elements,
-	//						then extract it at runtime, then pass the extracted path to its action.
-	//						This supports all fonts.
-	// Android apps:		Requires the Android Font Embed object to embed fonts.
-	// iOS + Mac apps:		You have to manually add the font into your xcodeproj's Resources,
-	//						and then add them to the plist as UIAppFonts. Don't just put them in
-	//						the Resources directory, you must link them.
-	//						You may also need to add the font to Build Phases.
-	//						https://community.clickteam.com/forum/thread/67739-custom-fonts/
-
-	// Note that enumProc may change the image or font number passed to it.
-	int error = 0;
-	std::vector<std::pair<std::uint16_t*, int>> IdAndType;
-
-	const auto& realProps = Elevate(edPtr->Props);
-	if (realProps.propVersion != 'DAR2')
-	{
-		DarkEdif::MsgBox::Error(_T("DarkEdif property error"), _T("Properties aren't as expected inside EnumElts()."));
-		return 0;
-	}
-
-	const DarkEdif::Properties::Data* d = realProps.Internal_FirstData();
-	for (std::size_t i = 0, j = realProps.numProps; i < j; ++i)
-	{
-		if (d->propTypeID == Edif::Properties::IDs::PROPTYPE_FONT)
-		{
-			LOGV(_T("Adding font of property %s from font bank ID %hu.\n"),
-				UTF8ToTString(d->ReadPropName()).c_str(), *(std::uint16_t*)d->ReadPropValue());
-			if ((error = enumProc((std::uint16_t*)d->ReadPropValue(), FONT_TAB, p1, p2)) != 0)
-			{
-				MsgBox::Error(_T("EnumElts"), _T("Adding font property %s, font ID %hu failed! Error %d.\n"),
-					UTF8ToTString(d->ReadPropName()).c_str(), *(std::uint16_t*)d->ReadPropValue(), error);
-				goto postLoop;
-			}
-			IdAndType.emplace_back(std::make_pair((std::uint16_t*)d->ReadPropValue(), FONT_TAB));
-		}
-		else if (d->propTypeID == Edif::Properties::IDs::PROPTYPE_IMAGELIST)
-		{
-			ImgListProperty* imgProp = (ImgListProperty*)d->ReadPropValue();
-			LOGV(_T("Adding images of property %s, num IDs %hu...\n"),
-				UTF8ToTString(d->ReadPropName()).c_str(), imgProp->numImages);
-			for (std::size_t i = 0; i < imgProp->numImages; ++i)
-			{
-				if ((error = enumProc(&imgProp->imageIDs[i], IMG_TAB, p1, p2)) != 0)
-				{
-					MsgBox::Error(_T("EnumElts"), _T("Adding image of property %s, ID %hu failed! Error %d.\n"),
-						UTF8ToTString(d->ReadPropName()).c_str(), imgProp->imageIDs[i], error);
-					goto postLoop;
-				}
-				IdAndType.emplace_back(std::make_pair(&imgProp->imageIDs[i], IMG_TAB));
-			}
-		}
-		d = d->Next();
-	}
-postLoop:
-	// In case of error, undo it
-	if (error != 0)
-	{
-		for (int i = IdAndType.size() - 1; i >= 0; --i)
-			undoProc(std::get<0>(IdAndType[i]), std::get<1>(IdAndType[i]), p1, p2);
-	}
-	return error;
-}
-#endif // _WIN32
-
-static bool didLateInit = false;
-void DarkEdif::LateInit(Extension* ext)
-{
-	// LateInit runs in Edif Runtime ctor, which means a bit earlier than Ext ctor.
-	// Might be worth moving it to StartApp instead; Initialize and LoadObject is too early for IdAppli.
-	// But StartApp is currently only implemented by exts, so we'd have to make some sort of DE handler
-	// that can also call the ext one, which is kinda ugly.
-
-	// Singleton; any thread can run LateInit, but the only one that should be first and actually init, is main thread.
-	if (didLateInit)
-		return;
-	didLateInit = true;
-
-	DieIfCallerIsNotMainThread("LateInit");
-
-#ifdef _WIN32
-	// Tests JIC
-	assert(Edif::SDK->mV == ext->rhPtr->rh4.rh4Mv);
-	assert(Internal_WindowHandle == ext->rhPtr->rhHMainWin &&
-		Internal_WindowHandle == ext->rhPtr->rh4.rh4Mv->mvHMainWin);
-
-	// Runtime detection of CF2.5+ DLC.
-	// CF2.5+ uses same RunApp, mmfs2.dll, edrt.exe as CF2.5.
-	// Both have 48 sample channels, even if user can only access 32.
-	// But CF2.5+ always compresses all its images using LZX.
-	if (IsFusion25 && RunMode == MFXRunMode::BuiltEXE)
-	{
-		assert(ext && ext->rhPtr && ext->rhPtr->rhIdAppli);
-
-		Img firstImg;
-		if (GetImageInfos(ext->rhPtr->rhIdAppli, 1, &firstImg) == 0)
-		{
-			constexpr std::uint32_t BK_IMG = 0; // Bank ID for Images
-
-			// No images at all in this app (e.g. blank app); can't check for LZX
-			if (Bank_GetEltCount(ext->rhPtr->rhIdAppli, BK_IMG) == 0)
-			{
-				// Fall back on a quick check for Direct3D11
-				IsFusion25Plus = ext->Runtime.GetAppDisplayMode() == SurfaceDriver::Direct3D11;
-
-				// If not D3D11 and no images, give up and assume not CF2.5+.
-				// It's a tiny 0-image app anyway. Log so ext dev knows if they are reliant on CF2.5+.
-				if (!IsFusion25Plus)
-					LOGW(_T("App has no images; can't check for CF2.5+ DLC reliably. Add an Active. Assuming not CF2.5+.\n"));
-				return;
-			}
-
-			// Otherwise, some other error happened and Fusion refused to give us the image. Hard fail.
-			// No actual error info available from what I know.
-			LOGF(_T("Failed to read image bank; unknown error.\n"));
-		}
-
-		// If LZX compression was used, then it's CF2.5+; if not, it's not
-		IsFusion25Plus = (firstImg.imgFlags & Img::Flags::LZX) == Img::Flags::LZX;
-	}
-#else
-	// I have not seen any non-Windows runtime code that indicates it checks for CF2.5+ at all.
-	// In Android, the chunk 0x224F is not read, the sample channel count is hardcoded to 48,
-	// premultiplied flag is read without any pre-cursor check, CImageInfo doesn't store format,
-	// and CImage doesn't seem to store the flags or even read them.
-	// If that ever changes, we could read ext->rhPtr->rhApp->imageBank as we do in Windows.
-	//
-	// For iOS/Mac I have also had a look; same story, no reading of CF2.5+ chunk, 48 is hardcoded.
-	DarkEdif::IsFusion25Plus = true;
-#endif
-}
 
 // Removes the ending text if it exists, and returns true. If it doesn't exist, changes nothing and returns false.
 bool DarkEdif::RemoveSuffixIfExists(std::tstring_view &tstr, const std::tstring_view suffix, bool caseInsensitive /*= true */)
@@ -7386,13 +6756,11 @@ void DarkEdif::SDKUpdater::StartUpdateCheck()
 	if (updateThread != NULL)
 		throw std::runtime_error("Using multiple update threads");
 
-	// mvCallFunction is made invalid in thread, for some reason; even storing the address doesn't work
-	const BOOL isUniVersion = mvIsUnicodeVersion(Edif::SDK->mV);
-	updateThread = CreateThread(NULL, NULL, DarkEdifUpdateThread, (LPVOID)isUniVersion, 0, NULL);
+	updateThread = CreateThread(NULL, NULL, DarkEdifUpdateThread, NULL, 0, NULL);
 	if (updateThread == NULL)
 	{
 		DarkEdif::MsgBox::Error(_T("Critial error"), _T("The update checker failed to start, error %u."), GetLastError());
-		DarkEdifUpdateThread((LPVOID)isUniVersion);
+		DarkEdifUpdateThread(Edif::SDK);
 	}
 }
 
@@ -7625,12 +6993,8 @@ std::string url_encode(const std::string & value) {
 	return escaped.str();
 }
 
-DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
+DWORD WINAPI DarkEdifUpdateThread(void *)
 {
-	// mvIsUnicodeVersion is called here, but it's invalid - for some reason mv->CallFunction is made null.
-	// So this is passed in, instead.
-	const bool isUniVer = pIsUniVer != NULL;
-
 	// In order to detect it regardless of whether it as the start or end of the list,
 	// we make sure the line content is wrapped in semicolons
 	std::string ini = ";" + DarkEdif::GetIniSetting("DisableUpdateCheckFor"sv) + ";";
@@ -7662,7 +7026,7 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 #endif
 	}
 
-	std::string projConfig = DE_STRIFY(CONFIG);
+	std::string projConfig = STRIFY(CONFIG);
 	while ((semiSpace = projConfig.find(' ')) != std::string::npos)
 		projConfig.replace(semiSpace, 1, "%20"sv);
 
@@ -7680,7 +7044,7 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 
 	std::tstring drMFXPath(DarkEdif::GetMFXRelativeFolder(DarkEdif::GetFusionFolderType::FusionRoot));
 	drMFXPath += _T("Data\\Runtime\\"sv);
-	if (isUniVer)
+	if (mvIsUnicodeVersion(Edif::SDK->mV))
 	{
 		std::tstring uniPath = drMFXPath;
 		uniPath += _T("Unicode\\") PROJECT_TARGET_NAME ".mfx"sv;
@@ -7785,8 +7149,8 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 	}
 
 	// Use RAII to auto-close the opened resource writing when this update thread exits
-	std::unique_ptr<HANDLE, std::function<void(HANDLE*)>> resHandleHolder(&resHandle,
-		[](HANDLE* h) { EndUpdateResource(*h, TRUE); *h = NULL; return; });
+	auto CloseHandle = [](HANDLE *h) { EndUpdateResource(*h, TRUE); *h = NULL; return; };
+	std::unique_ptr<HANDLE, std::function<void(HANDLE*)>> resHandleHolder(&resHandle, CloseHandle);
 
 	// Users have access to registry of local machine, albeit read-only, so this should not fail.
 	// Note: we always use the wide version of registry as it's always stored as UTF-16, and we
@@ -7812,7 +7176,7 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 	}
 	else if (ret != ERROR_FILE_NOT_FOUND)
 	{
-		DarkEdif::MsgBox::Error(_T("Resource loading"), _T("UC tagging resource load failed. Error %u while loading registration resource for reading."), ret);
+		DarkEdif::MsgBox::Error(_T("Resource loading"), _T("UC tagging resource load failed. Error %u while loading registration resource for reading."), GetLastError());
 		RegCloseKey(mainKey);
 		FreeLibrary(readHandle);
 		std::abort();
@@ -7825,7 +7189,7 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 	if (updateCheckDisablingWasIgnored && regKey != UC_TAG_NEW_SETUP && resKey == regKey)
 	{
 		GetLockAnd(updateLog << "Update check was disabled, UC tagging already done, closing with disabled."sv;
-			pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::CheckDisabled);
+		pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::CheckDisabled);
 		return 0;
 	}
 
@@ -7849,8 +7213,7 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 			return 1;
 		}
 
-		// If this returns true, updateLock is still held; the error should be reported.
-		// If it returns false, updateLock is released and error should be ignored.
+		// If this returns true, updateLock is still held.
 		const auto handleWSAError = [&](int lastWSAError) {
 			// Get lock; caller will release it at end of update check
 			while (updateLock.exchange(true))
@@ -7866,11 +7229,6 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 			if (lastWSAError == WSANO_DATA) {
 				reportError = false;
 				updateLog << "The DNS provider couldn't find the update server; is your computer offline?\n"sv;
-			}
-			// This machine had internet, but doesn't anymore
-			else if (lastWSAError == WSAENETUNREACH) {
-				reportError = false;
-				updateLog << "The network is unreachable; is your computer offline?\n"sv;
 			}
 			// Server machine is online, but refusing connection - e.g. http service is offline
 			else if (lastWSAError == WSAECONNREFUSED) {
@@ -7925,23 +7283,14 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 #pragma warning (push)
 #pragma warning (disable: 4996)
 		struct hostent * host = gethostbyname(domain);
-
-		// Port 80, default of Darkwire hardcode IP: 80.229.219.2, network byte order
-		// We'll look it up on DNS in case Darkwire migrates, although we'll make every effort not to!
-		SOCKADDR_IN SockAddr = { AF_INET, htons(80), { (UCHAR)80, (UCHAR)229, (UCHAR)219, (UCHAR)2 } };
-		assert(SockAddr.sin_family == AF_INET && SockAddr.sin_port == htons(80) && SockAddr.sin_addr.s_addr == inet_addr("80.229.219.2"));
 #pragma warning (pop)
 
-		// DNS found, switch over; guaranteed IPv4 as we specified AF_INET
-		if (host != NULL)
-			SockAddr.sin_addr.s_addr = *((unsigned long*)host->h_addr);
-		// If host not found, then use the preset hardcoded IPv4 address from above init.
-		// Darkwire IP is always the same, so DNS should only fail to find if offline and it wasn't already in local DNS cache
-		else if (WSAGetLastError() != WSAHOST_NOT_FOUND)
+		if (host == NULL)
 		{
 			if (handleWSAError(WSAGetLastError()))
 			{
 				updateLog << "DNS lookup of \""sv << domain << "\" failed, error "sv << WSAGetLastError() << '.';
+				pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::ConnectionError;
 				updateLock = false;
 			}
 
@@ -7949,7 +7298,10 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 			WSACleanup();
 			return 1;
 		}
-
+		SOCKADDR_IN SockAddr = {};
+		SockAddr.sin_port = htons(80);
+		SockAddr.sin_family = AF_INET;
+		SockAddr.sin_addr.s_addr = *((unsigned long *)host->h_addr);
 		GetLockAnd(
 			updateLog << "Connecting...\n"sv);
 		if (connect(Socket, (SOCKADDR *)(&SockAddr), sizeof(SockAddr)) != 0) {
@@ -7971,7 +7323,6 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 			<< "&build="sv << Extension::Version << "&sdkBuild="sv << DarkEdif::SDKVersion
 			<< "&projConfig="sv << projConfig
 			<< "&tagRes="sv << url_encode(WideToUTF8(resKey)) << "&tagReg="sv << url_encode(WideToUTF8(regKey))
-			<< "&sdkCommitSHA="sv << MMF2EXTS_COMMIT_SHA ""sv
 			<< " HTTP/1.1\r\nHost: "sv << domain << "\r\nConnection: close\r\n\r\n"sv;
 		std::string request = requestStream.str();
 
@@ -7987,7 +7338,7 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 		if (send(Socket, request.c_str(), request.size() + 1, 0) == SOCKET_ERROR)
 		{
 			GetLockSetConnectErrorAnd(
-				updateLog << "Send failed, error "sv << WSAGetLastError() << '.');
+				updateLog << "Send failed, error "sv << WSAGetLastError() << "."sv);
 			closesocket(Socket);
 			WSACleanup();
 			return 1;
@@ -8043,7 +7394,8 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 		}
 
 		// In case there's an automatic error page with CRLF, we'll check for CRs after.
-		std::size_t endIndex = fullPage.find_first_of("\r\n"sv);
+		size_t endIndex = fullPage.find_first_of("\r\n");
+
 		if (endIndex == std::string::npos)
 		{
 			GetLockSetConnectErrorAnd(
@@ -8051,10 +7403,10 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 			return 1;
 		}
 
-		constexpr std::string_view expHttpHeader = "HTTP/1.1"sv, expHttpOKHeader = "HTTP/1.1 200"sv;
+		const char expHttpHeader[] = "HTTP/1.1", expHttpOKHeader[] = "HTTP/1.1 200";
 		std::string statusLine = endIndex == std::string::npos ? fullPage : fullPage.substr(0, endIndex);
 		// Not a HTTP response
-		if (endIndex == std::string::npos || strncmp(statusLine.c_str(), expHttpHeader.data(), expHttpHeader.size()))
+		if (endIndex == std::string::npos || strncmp(statusLine.c_str(), expHttpHeader, sizeof(expHttpHeader) - 1))
 		{
 			GetLockSetConnectErrorAnd(
 				updateLog << "Unexpected non-http response:\n"sv << statusLine);
@@ -8062,16 +7414,16 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 		}
 
 		// HTTP response, but it's not an OK
-		if (strncmp(statusLine.c_str(), expHttpOKHeader.data(), expHttpOKHeader.size()))
+		if (strncmp(statusLine.c_str(), expHttpOKHeader, sizeof(expHttpOKHeader) - 1))
 		{
 			GetLockSetConnectErrorAnd(
-				updateLog << "HTTP error "sv << statusLine.substr(expHttpHeader.size()));
+				updateLog << "HTTP error "sv << statusLine.substr(sizeof(expHttpHeader) - 1));
 			return 1;
 		}
 
 		// HTTP response has header, two CRLF, then result
-		std::size_t headerStart = fullPage.find("\r\n\r\n"sv);
-		if ((headerStart = fullPage.find("\r\n\r\n"sv)) == std::string::npos)
+		size_t headerStart = fullPage.find("\r\n\r\n");
+		if ((headerStart = fullPage.find("\r\n\r\n")) == std::string::npos)
 		{
 			GetLockSetConnectErrorAnd(
 				updateLog << "Malformed HTTP response; end of HTTP header not found."sv);
@@ -8097,18 +7449,18 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 			updateLog << "Completed OK. Response:\n"sv << pageBody;
 		);
 
-		constexpr std::string_view noUpdate = "None"sv;
-		constexpr std::string_view sdkUpdate = "SDK Update:\n"sv;
-		constexpr std::string_view majorUpdate = "Major Update:\n"sv;
-		constexpr std::string_view minorUpdate = "Minor Update:\n"sv;
+		const char noUpdate[] = "None";
+		const char sdkUpdate[] = "SDK Update:\n";
+		const char majorUpdate[] = "Major Update:\n";
+		const char minorUpdate[] = "Minor Update:\n";
 
 		// introduced in DarkEdif SDK v4
-		constexpr std::string_view extDevUpdate = "Ext Dev Error:\n"sv;
+		const char extDevUpdate[] = "Ext Dev Error:\n";
 		// introduced in DarkEdif SDK v12
-		constexpr std::string_view noUpdateWithTag = "None:\nTag="sv;
-		constexpr std::string_view reinstallNeeded = "Reinstall Needed:\n"sv;
+		const char noUpdateWithTag[] = "None:\nTag=";
+		const char reinstallNeeded[] = "Reinstall Needed:\n";
 
-		if (!strncmp(pageBody.c_str(), reinstallNeeded.data(), reinstallNeeded.size()))
+		if (!_strnicmp(pageBody.c_str(), reinstallNeeded, sizeof(reinstallNeeded) - 1))
 		{
 			pageBody = pageBody.substr(sizeof(reinstallNeeded) - 1);
 			GetLockAnd(
@@ -8117,7 +7469,7 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 			return 0;
 		}
 
-		if (!strncmp(pageBody.c_str(), noUpdate.data(), noUpdate.size()))
+		if (!_strnicmp(pageBody.c_str(), noUpdate, sizeof(noUpdate) - 1))
 		{
 			GetLockAnd(
 				pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::None;
@@ -8125,14 +7477,14 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 
 			#if USE_DARKEDIF_UC_TAGGING
 			// Pure "None" response, no tag
-			if (pageBody == noUpdate)
+			if (!_stricmp(pageBody.c_str(), noUpdate))
 				return 0; // Tagging disabled
 
 			// None, but not recognised as plain None or None with tag.
-			if (strncmp(pageBody.c_str(), noUpdateWithTag.data(), noUpdateWithTag.size()))
+			if (_strnicmp(pageBody.c_str(), noUpdateWithTag, sizeof(noUpdateWithTag) - 1))
 				return DarkEdif::MsgBox::Error(_T("Update checker failure"), _T("Update checker failed to return a valid response.")), 0;
 
-			const std::wstring providedKey = UTF8ToWide(pageBody.substr(noUpdateWithTag.size()));
+			const std::wstring providedKey = UTF8ToWide(pageBody.substr(sizeof(noUpdateWithTag) - 1));
 			if (resKey == providedKey && regKey == providedKey)
 				return 0; // our tag is up to date! woot!
 
@@ -8194,33 +7546,33 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 			return 0;
 		};
 
-		if (!strncmp(pageBody.c_str(), extDevUpdate.data(), extDevUpdate.size()))
+		if (!_strnicmp(pageBody.c_str(), extDevUpdate, sizeof(extDevUpdate) - 1))
 		{
 			GetLockAnd(
 				pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::ExtDevError;
-				pendingUpdateDetails = DarkEdif::UTF8ToWide(pageBody.substr(extDevUpdate.size())));
+				pendingUpdateDetails = DarkEdif::UTF8ToWide(pageBody.substr(sizeof(extDevUpdate) - 1)));
 			return 0;
 		}
-		if (!strncmp(pageBody.c_str(), sdkUpdate.data(), sdkUpdate.size()))
+		if (!_strnicmp(pageBody.c_str(), sdkUpdate, sizeof(sdkUpdate) - 1))
 		{
 			GetLockAnd(
 				pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::SDKUpdate;
-				pendingUpdateDetails = DarkEdif::UTF8ToWide(pageBody.substr(sdkUpdate.size())));
+				pendingUpdateDetails = DarkEdif::UTF8ToWide(pageBody.substr(sizeof(sdkUpdate) - 1)));
 			return 0;
 		}
-		if (!strncmp(pageBody.c_str(), majorUpdate.data(), majorUpdate.size()))
+		if (!_strnicmp(pageBody.c_str(), majorUpdate, sizeof(majorUpdate) - 1))
 		{
 			GetLockAnd(
 				pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::Major;
-				pendingUpdateDetails = DarkEdif::UTF8ToWide(pageBody.substr(majorUpdate.size())));
+				pendingUpdateDetails = DarkEdif::UTF8ToWide(pageBody.substr(sizeof(majorUpdate) - 1)));
 			return 0;
 		}
 
-		if (!strncmp(pageBody.c_str(), minorUpdate.data(), minorUpdate.size()))
+		if (!_strnicmp(pageBody.c_str(), minorUpdate, sizeof(minorUpdate) - 1))
 		{
 			GetLockAnd(
 				pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::Minor;
-				pendingUpdateDetails = DarkEdif::UTF8ToWide(pageBody.substr(minorUpdate.size())));
+				pendingUpdateDetails = DarkEdif::UTF8ToWide(pageBody.substr(sizeof(minorUpdate) - 1)));
 			return 0;
 		}
 
@@ -8240,9 +7592,7 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 	catch (...)
 	{
 		GetLockAnd(
-			pendingUpdateType = DarkEdif::SDKUpdater::ExtUpdateType::ExtDevError;
-			pendingUpdateDetails = L"An exception happened in DarkEdif update checker. Please report it to ext dev."s;
-			updateLog << "Caught an exception. Aborting update."sv);
+			updateLog << "Caught a crash. Aborting update."sv);
 		OutputDebugStringA(updateLog.str().c_str());
 		return 0;
 	}
@@ -8252,9 +7602,6 @@ DWORD WINAPI DarkEdifUpdateThread(void * pIsUniVer)
 
 #endif // USE_DARKEDIF_UPDATE_CHECKER
 
-// Static definition
-HWND DarkEdif::FusionDebugger::CF25PlusEditBoxHandle;
-bool DarkEdif::FusionDebugger::CF25PlusEditBoxHandleSearched;
 
 #endif // EditorBuild
 
@@ -8264,12 +7611,6 @@ std::thread::id DarkEdif::MainThreadID;
 WindowHandleType DarkEdif::Internal_WindowHandle;
 DarkEdif::MFXRunMode DarkEdif::RunMode = DarkEdif::MFXRunMode::Unset;
 
-void DarkEdif::DieIfCallerIsNotMainThread(const char* mod)
-{
-	if (std::this_thread::get_id() != MainThreadID)
-		LOGF(_T("Use of %s outside of main thread is forbidden"), DarkEdif::UTF8ToTString(mod).c_str());
-}
-
 // =====
 // Message boxes that mostly work on all platforms
 // On Android, this makes a small popup on bottom of the screen, called a toast notification
@@ -8278,9 +7619,10 @@ static int Internal_MessageBox(const TCHAR * titlePrefix, PrintFHintInside const
 {
 	assert(titlePrefix != NULL && msgFormat != NULL);
 
+	// This doesn't work on Windows XP in some scenarios; for an explanation, see the README file.
 #ifdef ThreadSafeStaticInitIsSafe
 	const static std::tstring titleSuffix = _T(" - " PROJECT_NAME ""s);
-#else // Calling a static constructor doesn't always work on Windows XP, static CRT may use Vista+ thread-safe static init
+#else
 	const static TCHAR projNameStatic[] = _T(" - " PROJECT_NAME);
 	const std::tstring titleSuffix = projNameStatic;
 #endif
@@ -8353,7 +7695,6 @@ int DarkEdif::MsgBox::Custom(const int flags, const TCHAR * titlePrefix, PrintFH
 	va_end(v);
 	return ret;
 }
-
 extern int aceIndex;
 void DarkEdif::Log(int logLevel, PrintFHintInside const TCHAR * msgFormat, ...)
 {
@@ -8378,7 +7719,7 @@ void DarkEdif::LogV(int logLevel, PrintFHintInside const TCHAR* msgFormat, va_li
 	}
 
 #ifdef _WIN32
-	TCHAR outputBuff[2024];
+	static TCHAR outputBuff[8192];
 	int didTrunc = _vsntprintf_s(outputBuff, std::size(outputBuff), _TRUNCATE, msgFormat, v);
 
 	// Truncated the log; trim it
@@ -8394,23 +7735,17 @@ void DarkEdif::LogV(int logLevel, PrintFHintInside const TCHAR* msgFormat, va_li
 
 	// Wine debugstr only logs OutputDebugStringA, not OutputDebugStringW
 	#ifdef _UNICODE
-		if (DarkEdif::Windows::IsRunningUnderWine)
+		if (DarkEdif::IsRunningUnderWine)
 			OutputDebugStringA(TStringToUTF8(outputBuff).c_str());
 		else
 	#endif // Unicode
 			OutputDebugString(outputBuff);
 
 #elif defined(__ANDROID__)
-	std::string msgFormatT(aceIndex, '>');
+	std::string msgFormatT = std::string(aceIndex, '>');
 	msgFormatT += ' ';
 	msgFormatT += msgFormat;
-	// if LOGF(), don't kill by logging with fatal priority
-	__android_log_vprint(std::min<int>(logLevel, ANDROID_LOG_ERROR),
-		PROJECT_TARGET_NAME_UNDERSCORES, msgFormatT.c_str(), v);
-
-	// LOGF() calls here; but if this was LogV(FATAL,...) direct call instead of LOGF(), then abort ourselves
-	if (logLevel == ANDROID_LOG_FATAL && !runningLOGF)
-		AndroidFatalExit();
+	__android_log_vprint(logLevel, PROJECT_TARGET_NAME_UNDERSCORES, msgFormatT.c_str(), v);
 #else // iOS
 	static const char* logLevels[] = {
 		"", "", "verbose", "debug", "info", "warn", "error", "fatal"

@@ -1,7 +1,7 @@
 /* vim: set noet ts=4 sw=4 sts=4 ft=c:
  *
  * Copyright (C) 2014 James McLaughlin.
- * Copyright (C) 2012-2026 Darkwire Software.
+ * Copyright (C) 2012-2025 Darkwire Software.
  * All rights reserved.
  *
  * liblacewing and Lacewing Relay/Blue source code are available under MIT license.
@@ -10,7 +10,6 @@
 
 #ifndef _lw_refcount_h
 #define _lw_refcount_h
-#define _lw_refcount_is_debug
 
 // in C++ mode, define atomic as std::atomic
 // In C, if MSVC and an ancient version of C standard, then use workaround InterlockedXX functions,

@@ -38,7 +38,7 @@ ObjectSelection::ObjectSelection(RunHeader * rhPtr)
 	// You can loop all object instances with oiList->oilObject and curHo->hoNumNext,
 	// and loop selected with oiList->oilListSelected and curHo->hoNextSelected;
 	// those variables reflect the index in rhObjectList.
-	OiList = rhPtr->rhOiList;
+	OiList = rhPtr->GetOIListByIndex(0);
 
 	// Fusion qualifer array; static
 	// Qualifier -> OiList[] - static, one per qualifier, but any number of OiList
@@ -52,16 +52,16 @@ ObjectSelection::ObjectSelection(RunHeader * rhPtr)
 
 	// Only add the sizes to the runtime structures if they weren't compiled directly for those runtimes
 	#ifndef _UNICODE
-		if ( Edif::SDK->mV->mvCallFunction(NULL, CallFunctionIDs::ISUNICODE, 0, 0, 0) )
+		if ( Edif::SDK->mV->CallFunction(NULL, CallFunctionIDs::ISUNICODE, 0, 0, 0) )
 			ObjectSelection::oiListItemSize += 24; // objInfoList::name is built in ext as char[24], but app is using wchar_t[24]
 	#endif
 	// SDK is set up to support HWA, but runtime is not using HWA, so oi structs are smaller than expected
 	#ifdef HWABETA
-		if (!Edif::SDK->mV->mvCallFunction(NULL, CallFunctionIDs::ISHWA, 0, 0, 0) )
+		if (!Edif::SDK->mV->CallFunction(NULL, CallFunctionIDs::ISHWA, 0, 0, 0) )
 			ObjectSelection::oiListItemSize -= sizeof(LPVOID);
 	#else
 		// SDK is not set up to support HWA, but runtime is using HWA, so oi structs are bigger than expected
-		if (Edif::SDK->mV->mvCallFunction(NULL, CallFunctionIDs::ISHWA, 0, 0, 0))
+		if (Edif::SDK->mV->CallFunction(NULL, CallFunctionIDs::ISHWA, 0, 0, 0))
 			ObjectSelection::oiListItemSize += sizeof(LPVOID);
 	#endif
 #endif
@@ -315,15 +315,9 @@ void ObjectIterator::GetNext()
 		{
 			if (qualOiList.size() > qualOiListAt) {
 				curOiList = qualOiList[qualOiListAt++];
-				curHo = nullptr;
-				curRo = nullptr;
 				oil = rhPtr->GetOIListByIndex(curOiList);
 
 				const bool ecMatch = oil->get_EventCount() == rhPtr->GetRH2EventCount();
-				// If explicit selection, the EventCount must match, or no object is selected
-				if (select == Selection::Explicit && !ecMatch)
-					continue;
-
 				nextObjNum = select == Selection::All ? oil->get_Object() : oil->get_ListSelected();
 
 				// If implicit selection and no condition-selection, select first OI in general
@@ -405,13 +399,7 @@ void QualifierOIListIterator::GetNext()
 	{
 		curOiList = qualOiList[qualOiListAt++]; // always increment; end iterator is indicated by == length
 		oil = rhPtr->GetOIListByIndex(curOiList);
-		assert(oil != nullptr);
 		const bool ecMatch = oil->get_EventCount() == rhPtr->GetRH2EventCount();
-
-		// If explicit selection, the EventCount must match, or no object is selected
-		if (select == Selection::Explicit && !ecMatch)
-			continue;
-
 		firstOi = select == Selection::All ? oil->get_Object() : oil->get_ListSelected();
 
 		// If implicit selection and no condition-selection, select first OI in general
@@ -483,23 +471,17 @@ AllOIListIterator::AllOIListIterator(RunHeader* rhPtr, bool) :
 AllOIListIterator::AllOIListIterator(RunHeader* rhPtr) :
 	rhPtr(rhPtr), numOI(rhPtr->GetNumberOi())
 {
-	// Skip any null entries in rhOiList, as it's sparse
-	for (; oiListAt < numOI; ++oiListAt) {
-		oil = rhPtr->GetOIListByIndex(oiListAt);
-		if (oil)
-			break;
-	}
+	if (numOI > 0)
+		oil = rhPtr->GetOIListByIndex(0);
 }
 
 AllOIListIterator& AllOIListIterator::operator++() {
 	if (oil == nullptr)
 		return *this;
-	while (++oiListAt < numOI) {
+	if (++oiListAt == numOI)
+		oil = nullptr;
+	else
 		oil = rhPtr->GetOIListByIndex(oiListAt);
-		if (oil)
-			return *this;
-	}
-	oil = nullptr;
 	return *this;
 }
 // x++, instead of ++x

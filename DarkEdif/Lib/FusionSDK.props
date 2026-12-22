@@ -58,12 +58,11 @@
 
 		<!-- Roundtrip date/time format, can be parsed back -->
 		<BuildDate>$([System.DateTime]::Now.ToString('o'))</BuildDate>
-		<!-- Just the year, used in Copyright RC file output -->
+		<!-- Just the year, used in copyright output -->
 		<Year>$([System.DateTime]::Now.Year)</Year>
 
 		<!-- For ..\Inc and ..\Lib; OpenCV is in two levels of subfolders. -->
 		<SDKRootFolder>..</SDKRootFolder>
-		<SDKRootFolder Condition="Exists('$(ProjectDir)\Lib\FusionSDK.props')">.</SDKRootFolder>
 		<SDKRootFolder Condition="$(ProjectDir.Contains('OpenCV'))">..\..\..</SDKRootFolder>
 		<!--<SDKRootFolder>$([System.IO.Path]::GetFullPath('$(SDKRootFolder)'))</SDKRootFolder>-->
 
@@ -167,7 +166,7 @@
 		<UseLinkTimeCodeGeneration>0</UseLinkTimeCodeGeneration>
 		<UseLinkTimeCodeGeneration Condition="$([System.Text.RegularExpressions.Regex]::Match($(_FusionSDKConfig), $(_UseLinkTimeCodeGenerationRegex)).Success)">1</UseLinkTimeCodeGeneration>
 
-		<!-- FavorSizeOrSpeed = speed|size|size_redist
+		<!-- FavorSpeedOrSize = speed|size|size_redist
 			 size_redist is like size, but adds a VS Redistributable dependency. -->
 		<_FavorSizeOrSpeedRegex><![CDATA[(?im)^FavorSizeOrSpeed\s*=\s*((?:speed)|(?:size(?:_redist)?))\s*?$]]></_FavorSizeOrSpeedRegex>
 		<FavorSizeOrSpeed>speed</FavorSizeOrSpeed>
@@ -246,7 +245,7 @@
 		<!-- This define is set by Extension::OEFLAGS in Extension.hpp -->
 		<_DarkEdif_GetOEFLAGListRegex><![CDATA[(?m)^\s*[A-Za-z0-9_\s]+?OEFLAGS\s+OEFLAGS\s*=\s*([^;]*);]]></_DarkEdif_GetOEFLAGListRegex>
 		<_DarkEdif_OEFLAGList>Fake</_DarkEdif_OEFLAGList>
-		<_DarkEdif_OEFLAGList Condition="'$(SDKType)'=='DarkEdif'">$([System.Text.RegularExpressions.Regex]::Match($(_ExtH), $(_DarkEdif_GetOEFLAGListRegex)).Result('$1').Replace('OEFLAGS::', ''))</_DarkEdif_OEFLAGList>
+		<_DarkEdif_OEFLAGList Condition="'$(SDKType)'=='DarkEdif'">$([System.Text.RegularExpressions.Regex]::Match($(_ExtH), $(_DarkEdif_GetOEFLAGListRegex)).Result('$1')).Replace('OEFLAGS::', '')</_DarkEdif_OEFLAGList>
 		<!-- This define is true if OEFLAGS contains TEXT -->
 		<DarkEdif_OEFLAGTextPresent Condition="'$(SDKType)'=='DarkEdif' AND $(_DarkEdif_OEFLAGList.Contains('TEXT'))">1</DarkEdif_OEFLAGTextPresent>
 		<!-- This define is true if OEFLAGS contains WINDOW_PROC -->
@@ -280,42 +279,6 @@
 		<_DarkEdif_UCTaggingRegex><![CDATA[(?im)^DarkEdifUpdateCheckerTagging\s*=\s*(.*?)\s*?$]]></_DarkEdif_UCTaggingRegex>
 		<DarkEdif_UCTaggingINI Condition="$(SDKType)=='DarkEdif' AND $([System.Text.RegularExpressions.Regex]::Match($(_FusionSDKConfig), $(_DarkEdif_UCTaggingRegex)).Success)">$([System.Text.RegularExpressions.Regex]::Match($(_FusionSDKConfig), $(_DarkEdif_UCTaggingRegex)).Result('$1'))</DarkEdif_UCTaggingINI>
 		<DarkEdif_UCTagging Condition="$(DarkEdif_UCTaggingINI.Contains('$(ExtName)'))">1</DarkEdif_UCTagging>
-
-		<!-- This is a lookup of the current MMF2Exts commit SHA, also confirming root repo + master branch. -->
-		<_MMF2Exts_SHA_DetectRegex>([a-f0-9]{40})\s+branch 'master' of https://github.com/SortaCore/MMF2Exts</_MMF2Exts_SHA_DetectRegex>
-
-		<MMF2Exts_SHA Condition="$(SDKType)=='DarkEdif'">(unset)</MMF2Exts_SHA>
-		<!-- Use fallback text file if available; allows standalone zips or other repos to work -->
-		<MMF2Exts_SHA Condition="$(SDKType)=='DarkEdif' AND
-		Exists('$(MSBuildThisFileDirectory)../MMF2ExtsCommit.txt')">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../MMF2ExtsCommit.txt'))</MMF2Exts_SHA>
-		<MMF2Exts_SHA Condition="$(SDKType)=='DarkEdif' AND '$(MMF2Exts_SHA)'=='(unset)' AND
-		Exists('$(MSBuildThisFileDirectory)../../MMF2ExtsCommit.txt')">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../MMF2ExtsCommit.txt'))</MMF2Exts_SHA>
-		<MMF2Exts_SHA Condition="$(SDKType)=='DarkEdif' AND '$(MMF2Exts_SHA)'=='(unset)' AND
-		Exists('$(SolutionDir)MMF2ExtsCommit.txt')">$([System.IO.File]::ReadAllText('$(SolutionDir)MMF2ExtsCommit.txt'))</MMF2Exts_SHA>
-
-		<!-- We're in Lib, go back to DarkEdif then back to MMF2Exts.
-			 HEAD stores the local branch; check it's master, so we're not in a wip etc -->
-		<MMF2Exts_SHA Condition="'$(MMF2Exts_SHA)'=='(unset)' AND Exists('$(MSBuildThisFileDirectory)../../.git/HEAD')">1</MMF2Exts_SHA>
-		<MMF2Exts_SHA Condition="'$(MMF2Exts_SHA)'=='1' AND $([System.IO.File]::ReadAllText($(MSBuildThisFileDirectory)../../.git/HEAD).StartsWith('ref: refs/heads/master'))">2</MMF2Exts_SHA>
-
-		<!-- FETCH_HEAD is better than HEAD, as it fails if it's the wrong git -->
-		<MMF2Exts_SHA Condition="'$(MMF2Exts_SHA)'=='2' AND Exists('$(MSBuildThisFileDirectory)../../.git/FETCH_HEAD')">3</MMF2Exts_SHA>
-		<MMF2Exts_SHA Condition="'$(MMF2Exts_SHA)'=='3' AND		$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText($(MSBuildThisFileDirectory)../../.git/FETCH_HEAD)), $(_MMF2Exts_SHA_DetectRegex)).Success)">4</MMF2Exts_SHA>
-		<MMF2Exts_SHA Condition="'$(MMF2Exts_SHA)'=='4'">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText($(MSBuildThisFileDirectory)../../.git/FETCH_HEAD)), $(_MMF2Exts_SHA_DetectRegex)).Result('$1'))</MMF2Exts_SHA>
-
-		<!-- If we're on unset here, the git files don't exist, so it may be a zip download instead of git clone.
-			 In zip download (git archive), this GitArchiveCommit.md file contents is partially replaced
-			 with substitutions, which is triggered by .gitattributes.
-			 But the file will stay as its original template format string if a properly cloned/forked repo,
-			 failing the regex capture. -->
-		<_MMF2Exts_ZIP_Export_SHA_DetectRegex>^([a-f0-9]{40})\t([^\t]*\bmaster\b[^\t]*)?\nFork:.*(  \(unconfirmed\))?.*</_MMF2Exts_ZIP_Export_SHA_DetectRegex>
-		<MMF2Exts_SHA Condition="$(SDKType)=='DarkEdif' AND '$(MMF2Exts_SHA)'=='(unset)' AND
-		Exists('$(MSBuildThisFileDirectory)/GitArchiveCommit.md')">10</MMF2Exts_SHA>
-		<MMF2Exts_SHA Condition="$(SDKType)=='DarkEdif' AND '$(MMF2Exts_SHA)'=='10' AND		$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText($(MSBuildThisFileDirectory)/GitArchiveCommit.md)), $(_MMF2Exts_ZIP_Export_SHA_DetectRegex)).Success)">11</MMF2Exts_SHA>
-		<MMF2Exts_SHA Condition="$(SDKType)=='DarkEdif' AND '$(MMF2Exts_SHA)'=='11'">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText($(MSBuildThisFileDirectory)/GitArchiveCommit.md)), $(_MMF2Exts_ZIP_Export_SHA_DetectRegex)).Result('$1'))</MMF2Exts_SHA>
-
-		<!-- Any check failed: revert to unset -->
-		<MMF2Exts_SHA Condition="$(SDKType)!='DarkEdif' OR '$(MMF2Exts_SHA.Length)' != '40'">(unset)</MMF2Exts_SHA>
 	</PropertyGroup>
 	<PropertyGroup Condition="$(SDKType.Contains('MMF2SDK'))" Label="UserMacros">
 		<ExtVersion>1</ExtVersion>
@@ -403,7 +366,7 @@
 		<IntDir>$(_FusionSDKTempDir)\</IntDir>
 
 		<!-- Minifies JSON file and builds call table for runtimes that lack A/C/E ASM -->
-		<DarkEdifPreBuildToolParams>/ProjName="$(ExtName)" /TargetPlat="$(_TargetPlatInclMac)" /TargetArch="$(TargetArch)" /MacroInputFile="$(SDKRootFolder)\Lib\Shared\ACECallTable_Macro.cpp"  /MacroOutputFile="$(SolutionDir)Temp\$(ExtName)\Temp_ACECallTable.cpp" /JSONInputPathToMinify="$(ProjectDir)\DarkExt.json" /FusionConfigIniPath="$(_FusionSDKConfigIniPath)" /UsingSmartPropertySystem=$(UsingSmartPropertySystem) /ExtDisplayType=$(DarkEdif_DisplayType) /IsTextExt=$(DarkEdif_OEFLAGTextPresent) /IsPausableExt=$(DarkEdif_PausableExt) /SDKRootFolder="$(SDKRootFolder)" /SDKTempDir="$(_FusionSDKTempDir)"</DarkEdifPreBuildToolParams>
+		<DarkEdifPreBuildToolParams>/ProjName="$(ExtName)" /TargetPlat="$(_TargetPlatInclMac)" /TargetArch="$(TargetArch)" /MacroInputFile="$(SDKRootFolder)\Lib\Shared\ACECallTable_Macro.cpp"  /MacroOutputFile="$(SolutionDir)Temp\$(ExtName)\Temp_ACECallTable.cpp" /JSONInputPathToMinify="$(ProjectDir)\DarkExt.json" /FusionConfigIniPath="$(_FusionSDKConfigIniPath)" /UsingSmartPropertySystem=$(UsingSmartPropertySystem) /ExtDisplayType=$(DarkEdif_DisplayType) /IsTextExt=$(DarkEdif_OEFLAGTextPresent) /IsPausableExt=$(DarkEdif_PausableExt)</DarkEdifPreBuildToolParams>
 	</PropertyGroup>
 	<!-- Worth noting a When cannot contain a ItemDefinitionGroup -->
 	<ItemDefinitionGroup Label="Configuration">
@@ -443,10 +406,10 @@
 	<PropertyGroup Label="UserMacros" Condition="$(_TargetPlat)=='Windows'">
 		<!-- Do not include full build date in the C++ compilation. It causes VS to think the whole
 			 project needs rebuilding on every run. -->
-		<_FusionSDKAdds>/D "CONFIG=$(Configuration)" /D "PROJECT_TARGET_NAME=DE_STRIFY($(TargetNameNoPrefix))"
-			/D "PROJECT_NAME=DE_STRIFY($(ExtName))"
-			/D "AUTHOR_NAME=DE_STRIFY($(AuthorName))" /D "COMPANY_NAME=DE_STRIFY($(CompanyName))"
-			/D "EXTENSION_VERSION=$(ExtVersion)" /D "YEAR=DE_STRIFY($(Year))"
+		<_FusionSDKAdds>/D "CONFIG=$(Configuration)" /D "PROJECT_TARGET_NAME=STRIFY($(TargetNameNoPrefix))"
+			/D "PROJECT_NAME=STRIFY($(ExtName))"
+			/D "AUTHOR_NAME=STRIFY($(AuthorName))" /D "COMPANY_NAME=STRIFY($(CompanyName))"
+			/D "EXTENSION_VERSION=$(ExtVersion)" /D "YEAR=STRIFY($(Year))"
 			/D "USE_DARKEDIF_UPDATE_CHECKER=$(DarkEdif_UpdateChecker)"
 			/D "USE_DARKEDIF_FUSION_DEBUGGER=$(DarkEdif_FusionDebugger)"
 			/D "TEXT_OEFLAG_EXTENSION=$(DarkEdif_OEFLAGTextPresent)"
@@ -455,13 +418,12 @@
 			/D "DARKEDIF_DISPLAY_TYPE=$(DarkEdif_DisplayType)"
 			/D "EditorBuild=$(EditorBuild)" /D "RuntimeBuild=$(RuntimeBuild)" /D "UniBuild=$(UniBuild)"
 			/D "USE_DARKEDIF_UC_TAGGING=$(DarkEdif_UCTagging)" /D "MacBuild=$(MacBuild)"
-			/D "MMF2EXTS_COMMIT_SHA=DE_STRIFY($(MMF2Exts_SHA))"
 			</_FusionSDKAdds>
 		<!-- ResourceCompiler doesn't like newlines. -->
-		<_FusionSDKAdds>$([System.Text.RegularExpressions.Regex]::Replace($(_FusionSDKAdds), '\s{2,}', ' '))</_FusionSDKAdds>
+		<_FusionSDKAdds>$(_FusionSDKAdds.Replace('\n',' ').Replace('\t',' '))</_FusionSDKAdds>
 		<!-- #if EditorBuild needs to evaluate to true.
 			 Worth noting in ResourceCompiler, "true" is not true. 1 is apparently true though. -->
-		<_FusionSDKAddsRC>$(_FusionSDKAdds.Replace('\','\\\').Replace('DE_STRIFY(','asStr(')) /D "BUILD_DATE=asStr($(BuildDate))"</_FusionSDKAddsRC>
+		<_FusionSDKAddsRC>$(_FusionSDKAdds.Replace('\n',' ').Replace('\','\\\').Replace('STRIFY(','asStr(')) /D "BUILD_DATE=asStr($(BuildDate))"</_FusionSDKAddsRC>
 	</PropertyGroup>
 
 <!--#################################
@@ -477,18 +439,12 @@
 		<PlatformToolset Condition="$(WindowsXPCompatibility)==1">v141_xp</PlatformToolset>
 		<!-- Prevent Windows XP not-being-supported-later warnings -->
 		<XPDeprecationWarning Condition="$(WindowsXPCompatibility)==1">false</XPDeprecationWarning>
-		<!-- Hide MFX/MOX doesn't match DLL warning -->
-		<MSBuildWarningsAsMessages>MSB8012;$(MSBuildWarningsAsMessages)</MSBuildWarningsAsMessages>
+		<MSBuildWarningsAsMessages Condition="$(WindowsXPCompatibility)==1">MSB8012;$(MSBuildWarningsAsMessages)</MSBuildWarningsAsMessages>
 
 		<!-- If not XP, then use the latest compiler. $(PlatformToolsetVersion) is not available,
 			 so the following "check for toolset" are copied from Microsoft.Cpp.Defaults.props;
-			 v141 = VS 2017, v142 = VS 2019, v143 = VS 2022, v144 = VS2026, v145 = VS2028.
-			 Note v100 (VS 2010) is MS's default. -->
+			 v141 = VS 2017, v142 = VS 2019, v143 = VS 2022. Note v100 (VS 2010) is MS's default. -->
 		<PlatformToolset Condition="$(PlatformToolset)==''">v100</PlatformToolset>
-		<PlatformToolset Condition="$(PlatformToolset)=='v100' AND
-			Exists('$(VCTargetsPath)Platforms\Win32\PlatformToolsets\v145\Toolset.props')">v145</PlatformToolset>
-		<PlatformToolset Condition="$(PlatformToolset)=='v100' AND
-			Exists('$(VCTargetsPath)Platforms\Win32\PlatformToolsets\v144\Toolset.props')">v144</PlatformToolset>
 		<PlatformToolset Condition="$(PlatformToolset)=='v100' AND
 			Exists('$(VCTargetsPath)Platforms\Win32\PlatformToolsets\v143\Toolset.props')">v143</PlatformToolset>
 		<PlatformToolset Condition="$(PlatformToolset)=='v100' AND
@@ -538,33 +494,15 @@
 				 but matters when it's one project. -->
 			<MultiProcessorCompilation Condition="$(_UseMultiProcessor)==1">true</MultiProcessorCompilation>
 
-			<!-- Defines PROJECT_NAME and other details for use in DLL metadata.
-				 Unfortunately, we don't know company name.
+			<!-- Define PROJECT_NAME for use in DLL metadata. Unfortunately, we don't know company name.
 				 Can't do it in PreprocessorDefinitions, it doesn't like projects with spaces in their
 				 name.
-				 Make __cplusplus correctly represent the C++ standard for MSVC.
-				 Make constexpr externally exported, which is C++ standard but not MSVC default.
-				 Make new operators throw on no memory, rather than return null. -->
-			<AdditionalOptions>$(_FusionSDKAdds) /Zc:__cplusplus /Zc:externConstexpr /Zc:throwingNew %(AdditionalOptions)</AdditionalOptions>
-			
-			<!-- In VS 2022, VS tools v14.35, we can add:
-				 Make sure a template name doesn't get reused as a local variable name.
-				 Check for optimized global data conflicting; MSVC by default disables some checks. -->
-			<AdditionalOptions Condition="'$(VCToolsVersion)' &gt;= '14.35'">%(AdditionalOptions) /Zc:templateScope /Zc:checkGwOdr</AdditionalOptions>
-			
-			<!-- Disable thread-safe initialization on XP. This will only create a problem if you have statics accessed from multiple threads
-				 that spawn at the same time. To conditionally write code for this, see __cpp_threadsafe_static_init or ThreadSafeStaticInitIsSafe. -->
-			<AdditionalOptions Condition="$(WindowsXPCompatibility)==1">/Zc:threadSafeInit- %(AdditionalOptions)</AdditionalOptions>
-			<AdditionalOptions Condition="$(WindowsXPCompatibility)==0">/DThreadSafeStaticInitIsSafe=1 %(AdditionalOptions)</AdditionalOptions>
-
-			<!-- Enforces standard C++ rules for reference binding, string literal conversions,
-				 rvalue casts, ternary operand types, extern "C" parameters, goto scoping,
-				 hidden friends, and static_assert handling. -->
-			<ConformanceMode>true</ConformanceMode>
-
-			<!-- Enables better C/C++ standards, enabled for C11, C++20 standard files,
-				 but not C++17 files by default. #if _MSVC_TRADITIONAL == 0 when active. -->
-			<UseStandardPreprocessor>true</UseStandardPreprocessor>
+				 Also, make __cplusplus represent the C++ standard for MSVC. -->
+			<AdditionalOptions>$(_FusionSDKAdds) /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+			<!-- Disable thread-safe initialization on XP, as VS 2019 uses Vista+ functionality to implement it.
+				 This will only create a problem if you have statics accessed from multiple threads that spawn at the same time. To conditionally write code for this, see __cpp_threadsafe_static_init. -->
+			<AdditionalOptions Condition="$(WindowsXPCompatibility)==1 AND $(VisualStudioVersion)&gt;=16.0">/Zc:threadSafeInit- %(AdditionalOptions)</AdditionalOptions>
+			<AdditionalOptions Condition="$(WindowsXPCompatibility)==0 OR $(VisualStudioVersion)&lt;16.0">/DThreadSafeStaticInitIsSafe=1 %(AdditionalOptions)</AdditionalOptions>
 		</ClCompile>
 		<Link>
 			<!-- Windows subsystem. Required to prevent a warning message -->
@@ -674,9 +612,9 @@
 				 by doing the optimisation process when all compiled files can be inspected. -->
 			<WholeProgramOptimization Condition="$(UseLinkTimeCodeGeneration)==1">true</WholeProgramOptimization>
 			<!-- LTCG optimisation type -->
-			<FavorSizeOrSpeed Condition="$(UseLinkTimeCodeGeneration)==1">$(FavorSizeOrSpeed.Replace('_redist',''))</FavorSizeOrSpeed>
+			<FavorSizeOrSpeed Condition="$(UseLinkTimeCodeGeneration)==1">$(FavorSizeOrSpeed)</FavorSizeOrSpeed>
 			<!-- Replace functions with direct ASM where possible -->
-			<IntrinsicFunctions>true</IntrinsicFunctions>
+			<IntrinsicFunctions Condition="$(FavorSizeOrSpeed)=='speed'">true</IntrinsicFunctions>
 			<!-- Moves all texts in the program to a single section, removing overlaps, to improve size -->
 			<StringPooling>true</StringPooling>
 			<!-- No checks, we want speed -->
@@ -691,8 +629,7 @@
 		<Link>
 			<!-- Removes unused functions, can't be used in debug due to Incremental -->
 			<OptimizeReferences>true</OptimizeReferences>
-			<!-- Allows functions with same definitions to be merged.
-				 Required for Link Time Code Generation to work effectively. -->
+			<!-- Required for Link Time Code Generation to work -->
 			<EnableCOMDATFolding Condition="$(UseLinkTimeCodeGeneration)==1">true</EnableCOMDATFolding>
 		</Link>
 	</ItemDefinitionGroup>
@@ -703,7 +640,7 @@
 	################################# -->
 	<PropertyGroup Condition="'$(_TargetPlat)'!='Windows'">
 		<!-- To move the compiled SO file into the Data\Runtime\Android/iOS zip file. -->
-		<DarkEdifPostBuildToolParams>/ProjName="$(ExtName)" /TargetArch="$(TargetArch)" /InputSOFolder="$(OutDir.TrimEnd('\'))" /OutputDir="$(MFXDir.TrimEnd('\'))" /ProjectDir="$(ProjectDir.TrimEnd('\'))" /TargetPlat="$(_TargetPlatInclMac)" /ProjConfig="$(Configuration)" /FusionConfigIniPath="$(_FusionSDKConfigIniPath)" /ExtDisplayType=$(DarkEdif_DisplayType) /IsTextExt=$(DarkEdif_OEFLAGTextPresent) /IsPausableExt=$(DarkEdif_PausableExt) /SDKTempDir="$(_FusionSDKTempDir)"</DarkEdifPostBuildToolParams>
+		<DarkEdifPostBuildToolParams>/ProjName="$(ExtName)" /TargetArch="$(TargetArch)" /InputSOFolder="$(OutDir.TrimEnd('\'))" /OutputDir="$(MFXDir.TrimEnd('\'))" /ProjectDir="$(ProjectDir.TrimEnd('\'))" /TargetPlat="$(_TargetPlatInclMac)" /ProjConfig="$(Configuration)" /FusionConfigIniPath="$(_FusionSDKConfigIniPath)" /ExtDisplayType=$(DarkEdif_DisplayType) /IsTextExt=$(DarkEdif_OEFLAGTextPresent) /IsPausableExt=$(DarkEdif_PausableExt)</DarkEdifPostBuildToolParams>
 
 		<!-- Android uses Clang, a different format of commandline items
 			-D PROJECT_NAME=\"$(ExtName)\"
@@ -712,7 +649,7 @@
 			-D BUILD_DATE=\"$(BuildDate)\" -D YEAR=\"$(Year)\"		-->
 		<!-- Doesn't work due to MS bug.
 		<_FusionSDKAdds>CONFIG=$(Configuration);PROJECT_NAME="$(ExtName)";AUTHOR_NAME="$(AuthorName)";COMPANY_NAME="$(CompanyName)";EXTENSION_VERSION=$(ExtVersion);YEAR="$(Year)"</_FusionSDKAdds> -->
-		<_FusionSDKAdds>CONFIG=$(Configuration);PROJECT_TARGET_NAME=DE_STRIFY($(TargetNameNoPrefix));PROJECT_TARGET_NAME_UNDERSCORES=DE_STRIFY($(TargetNameUnderscores));PROJECT_TARGET_NAME_UNDERSCORES_RAW=$(TargetNameUnderscores);PROJECT_NAME=DE_STRIFY($(ExtName));PROJECT_NAME_UNDERSCORES=DE_STRIFY($(ExtName.Replace(' ','_')));AUTHOR_NAME=DE_STRIFY($(AuthorName));COMPANY_NAME=DE_STRIFY($(CompanyName));EXTENSION_VERSION=$(ExtVersion);YEAR=DE_STRIFY($(Year));USE_DARKEDIF_FUSION_DEBUGGER=$(DarkEdif_FusionDebugger);EditorBuild=$(EditorBuild);RuntimeBuild=$(RuntimeBuild);UniBuild=$(UniBuild);MacBuild=$(MacBuild);ThreadSafeStaticInitIsSafe=1;TEXT_OEFLAG_EXTENSION=$(DarkEdif_OEFLAGTextPresent);WNDPROC_OEFLAG_EXTENSION=$(DarkEdif_OEFLAGWndProcPresent);DARKEDIF_DISPLAY_TYPE=$(DarkEdif_DisplayType);PAUSABLE_EXTENSION=$(DarkEdif_PausableExt)</_FusionSDKAdds>
+		<_FusionSDKAdds>CONFIG=$(Configuration);PROJECT_TARGET_NAME=STRIFY($(TargetNameNoPrefix));PROJECT_TARGET_NAME_UNDERSCORES=STRIFY($(TargetNameUnderscores));PROJECT_TARGET_NAME_UNDERSCORES_RAW=$(TargetNameUnderscores);PROJECT_NAME=STRIFY($(ExtName));PROJECT_NAME_UNDERSCORES=STRIFY($(ExtName.Replace(' ','_')));AUTHOR_NAME=STRIFY($(AuthorName));COMPANY_NAME=STRIFY($(CompanyName));EXTENSION_VERSION=$(ExtVersion);YEAR=STRIFY($(Year));USE_DARKEDIF_FUSION_DEBUGGER=$(DarkEdif_FusionDebugger);EditorBuild=$(EditorBuild);RuntimeBuild=$(RuntimeBuild);UniBuild=$(UniBuild);MacBuild=$(MacBuild);ThreadSafeStaticInitIsSafe=1;TEXT_OEFLAG_EXTENSION=$(DarkEdif_OEFLAGTextPresent);WNDPROC_OEFLAG_EXTENSION=$(DarkEdif_OEFLAGWndProcPresent);DARKEDIF_DISPLAY_TYPE=$(DarkEdif_DisplayType);PAUSABLE_EXTENSION=$(DarkEdif_PausableExt)</_FusionSDKAdds>
 
 		<!-- Not defined by Clang, just MSVC. -->
 		<_FusionSDKAdds Condition="$(DbgBuild)==1">$(_FusionSDKAdds);_DEBUG=1</_FusionSDKAdds>
@@ -741,12 +678,9 @@
 			 even when NDK is r16b, which comes with VS, and is too early for API 31. -->
 		<_SysrootLinkFix>$(SysrootLink.Replace('\$(AndroidAPILevel)\', '$evil$'))</_SysrootLinkFix>
 
-		<!-- API that's readily accessible in VS 2019. Note 21 is minimum 64-bit API,
-			 and minimum on all arches in r26+.
-			 API depends on NDK that VS is using; see later code for API support check. -->
-		<AndroidAPILevel Condition="'$(AndroidAPILevel)'=='' AND ($(NDKVersion) &gt;= 26 OR '$(Platform)'=='ARM64' OR '$(Platform)'=='x64')">android-21</AndroidAPILevel>
-		<AndroidAPILevel Condition="'$(AndroidAPILevel)'==''">android-19</AndroidAPILevel>
-
+		<!-- API that's readily accessible. Note 21 is minimum 64-bit API. -->
+		<AndroidAPILevel>android-19</AndroidAPILevel>
+		<AndroidAPILevel Condition="'$(Platform)'=='ARM64' OR '$(Platform)'=='x64'">android-21</AndroidAPILevel>
 		<!-- This one sets the __ANDROID_API__ define to same as above.
 			 Note if you get errors for missing stdout/stderr define, this is due to
 			 mismatch of API in library vs C define; those were changed between NDK versions,
@@ -762,11 +696,12 @@
 	</PropertyGroup>
 	<ItemDefinitionGroup Label="Configuration" Condition="'$(_TargetPlat)'=='Android'">
 		<ClCompile>
-			<!-- Use C++17, and C11, latest finalised standards.
-				 We don't set LanguageStandard as IntelliSense gets upset, see Google.Android.Cpp.DesignTime.targets -->
+			<!-- Use C++17, and C11, latest finalised standards. -->
 			<CppLanguageStandard>c++1z</CppLanguageStandard>
 			<CppLanguageStandardNumber>17</CppLanguageStandardNumber>
 			<CLanguageStandard>c11</CLanguageStandard>
+			<LanguageStandard>c++1z</LanguageStandard>
+			<LanguageStandard_C>c11</LanguageStandard_C>
 
 			<!-- Make it easier to do a call stack trace; also, smaller files. -->
 			<FunctionLevelLinking>true</FunctionLevelLinking>
@@ -781,9 +716,6 @@
 
 			<!-- Not necessary in Release, but has minimal size changes. -->
 			<RuntimeTypeInfo>true</RuntimeTypeInfo>
-	 
-			<!-- Force C++ headers before C headers, or newer NDK breaks. -->
-			<ISystem>$(StlIncludeDirectories);$(ISystem)</ISystem>
 
 			<!-- Manually add includes -->
 			<AdditionalIncludeDirectories>$(Sysroot)\usr\include;$(StlIncludeDirectories);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -799,10 +731,8 @@
 
 			<!-- Include math library (libm.so). -->
 			<LibraryDependencies>$(StlLibraryName);m;ESxRenderer;ES1Renderer;%(LibraryDependencies)</LibraryDependencies>
-			<!-- Include android_support library for x86 and ARM.
-				 Available in x86/ARM constantly, but only in ARM64/x64 for NDK17 and lower.
-				 Removed in NDK 26. -->
-			<LibraryDependencies Condition="'$(NDKVersion)' &lt; '26.0' AND ($(Platform)=='ARM' OR $(Platform)=='x86' OR '$(NDKVersion)' &lt; '17.0')">$(StlLibraryName);android_support;%(LibraryDependencies)</LibraryDependencies>
+			<!-- Include android_support library for x86 and ARM (available in x86/ARM constantly, but only in ARM64/x64 for NDK17 and lower) -->
+			<LibraryDependencies Condition="$(Platform)=='ARM' OR $(Platform)=='x86' OR '$(NDKVersion)' &lt; '17.0'">$(StlLibraryName);android_support;%(LibraryDependencies)</LibraryDependencies>
 			<!-- This SO static object file will be moved by the DarkEdifPostBuildTool,
 				 so don't confuse VS by building this way. -->
 			<IncrementalLink>false</IncrementalLink>
@@ -810,10 +740,8 @@
 			<DebuggerSymbolInformation Condition="$(RelBuild)==1">OmitAllSymbolInformation</DebuggerSymbolInformation>
 			<!-- Since Nov 2025, all Google Play Android 15+ libraries must be built with 16KB alignment.
 				 r22 and lower must specify common page size; higher just max page size.
-				 r28 and higher will build for 16KB by default.
-				 Since Aug 2026, all Google Play Android libraries must be built with 16KB alignment AND r28+ NDK.
 				 https://developer.android.com/guide/practices/page-sizes#ndk-build_1 -->
-			<AdditionalOptions Condition="('$(TargetArch)'=='x86_64' OR '$(TargetArch)'=='arm64') AND $(NDKVersion) &lt; 28">-Wl,-z,max-page-size=16384 %(AdditionalOptions)</AdditionalOptions>
+			<AdditionalOptions Condition="'$(TargetArch)'=='x86_64' OR '$(TargetArch)'=='arm64'">-Wl,-z,max-page-size=16384 %(AdditionalOptions)</AdditionalOptions>
 			<AdditionalOptions Condition="('$(TargetArch)'=='x86_64' OR '$(TargetArch)'=='arm64') AND $(NDKVersion) &lt;= 22">-Wl,-z,common-page-size=16384 %(AdditionalOptions)</AdditionalOptions>
 		</Link>
 	</ItemDefinitionGroup>
@@ -1021,16 +949,6 @@ https://forums.developer.apple.com/forums/thread/113746?answerId=349757022#34975
 		</ItemGroup>
 	</Target>
 
-	<!-- iOS: Include all MMF2Lib header files to copy to remote.
-		 Wildcard project items are supported in MSBuild but not VS.
-		 Mac already copies the entire MMF2Lib folder, as its MMF2Lib is differently structured. -->
-	<Target Name="DarkEdifIncludeIOSRuntimeHeaders" BeforeTargets="GenerateXCodeProj;ClCompile"
-			Condition="'$(_TargetPlatInclMac)'=='iOS'">
-		<ItemGroup>
-			<ClInclude Include="$(MSBuildThisFileDirectory)..\Inc\iOS\MMF2Lib\**\*.h" Exclude="@(ClInclude)" />
-		</ItemGroup>
-	</Target>
-
 	<!-- After building x86_64, i386, or ARM64, build the Simulator variant of the same.
 		 Note that armv7/armv7s are not simulator arches. -->
 	<Target Name="iOS build device and simulator together" Condition="'$(_TargetPlatInclMac)'=='iOS' AND $(iOSSimulatorBuild)!=1 AND !$(TargetArch.StartsWith('armv'))" AfterTargets="Build;Rebuild">
@@ -1077,82 +995,5 @@ https://forums.developer.apple.com/forums/thread/113746?answerId=349757022#34975
 		<Message Text="_FusionSDKAdds = [$(_FusionSDKAdds)]" Importance="High" />
 		<Message Text="_FusionSDKAddsRC = [$(_FusionSDKAddsRC)]" Importance="High" />
 		<Message Text="=========================" Importance="High" />
-	</Target>
-	<!-- Look for NDK/platforms/android-XX folders to find NDK support range.
-		 https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-roslyncodetaskfactory?view=visualstudio -->
-	<UsingTask TaskName="AndroidAPIRangeFinder"
-			TaskFactory="RoslynCodeTaskFactory"
-			AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-		<ParameterGroup>
-			<APILevelPath ParameterType="System.String" Required="true" />
-			<NDKMajorVersion ParameterType="System.Int32" Required="true" />
-			<MaxNDKAPI ParameterType="System.Int32" Output="true" />
-			<MinNDKAPI ParameterType="System.Int32" Output="true" />
-		</ParameterGroup>
-		<Task>
-			<Reference Include="Microsoft.Build.Framework" />
-			<Code Type="Method" Language="cs"><![CDATA[
-			private char[] slashes = new char[] { '\\', '/'};
-			private int GetEndingInt(DirectoryInfo di) {
-				int r;
-				if (!int.TryParse(di.Name.Substring(di.Name.Length - 2).Trim(slashes), out r))
-					Log.LogError($"Couldn't parse number from end of dir name \"{di.Name}\" (full path: \"{di.FullName}\").");
-				return r;
-			}
-			public override bool Execute()
-			{
-				MinNDKAPI = 0;
-				MaxNDKAPI = 0;
-
-				// The folder must exist or we got a big issue
-				// Note: windows is not converted to windows-x86_64 in paths in newer NDK for some VS macros,
-				// due to misdetection of HostTag in Android.Tools.props
-				if (string.IsNullOrWhiteSpace(APILevelPath) || !System.IO.Directory.Exists(APILevelPath))
-				{
-					Log.LogError($"APILevelPath doesn't exist: {APILevelPath}.");
-					return false;
-				}
-
-				DirectoryInfo[] platDirs = null;
-				// r16b includes platforms, r23 doesn't
-				if (NDKMajorVersion <= 18)
-					platDirs = new DirectoryInfo(APILevelPath).GetDirectories("android-*");
-				else // Newer. I checked r27d and r23, both only have number dirs in lib\arch dir
-					platDirs = new DirectoryInfo(APILevelPath).GetDirectories();
-
-				// Don't use LINQ; not compatible with older VS
-				Array.Sort(platDirs, (a, b) => GetEndingInt(a).CompareTo(GetEndingInt(b)));
-
-				// First and last
-				MinNDKAPI = GetEndingInt(platDirs[0]);
-				MaxNDKAPI = GetEndingInt(platDirs[platDirs.Length - 1]);
-				return true;
-			}
-			]]></Code>
-		</Task>
-	</UsingTask>
-	<!-- Requires RoslynCodeTaskFactory, added in MSBuild 15.8 (VS 2017 v15.8+) -->
-	<Target Name="Android API check" Condition="'$(MSBuildVersion)' &gt;= '15.8.0.0' and '$(_TargetPlat)'=='Android'" BeforeTargets="BeforeBuild;ClCompile">
-		<PropertyGroup>
-			<MinNDKAPI>0</MinNDKAPI>
-			<MaxNDKAPI>50</MaxNDKAPI>
-			<!-- VS_NDKRoot ends with format of "...-r16b", take r16b. Note r24, r29 etc don't have letter suffix. -->
-			<NDKVerWithLetter>$(VS_NDKRoot.Substring($([MSBuild]::Add($(VS_NDKRoot.LastIndexOf('-')), 1))).Trim('\\/-'))</NDKVerWithLetter>
-		</PropertyGroup>
-		<AndroidAPIRangeFinder APILevelPath="$(AndroidAPILevelPath)" NDKMajorVersion="$(NDKMajorVersion)">
-			<Output TaskParameter="MaxNDKAPI" PropertyName="MaxNDKAPI" />
-			<Output TaskParameter="MinNDKAPI" PropertyName="MinNDKAPI" />
-		</AndroidAPIRangeFinder>
-
-		<Message Importance="High" Text="DarkEdif Android build check: Android NDK &quot;$(NDKVerWithLetter)&quot; has support for Android API range $(MinNDKAPI) to $(MaxNDKAPI)." />
-		<Error Condition="($(AndroidAPILevelNumber) &gt; $(MaxNDKAPI)) OR ($(AndroidAPILevelNumber) &lt; $(MinNDKAPI))"
-			Text="Android NDK-API mismatch! You are using Android NDK $(NDKVerWithLetter) which supports API range $(MinNDKAPI) to $(MaxNDKAPI), but you are targeting Android API $(AndroidAPILevelNumber)." />
-		<!-- VS native debugging uses gdbserver, removed from NDK r24+.
-			 Android Game Development VS extension may extend the debugging and VS NDK support.
-			 AGDE is detected here by the Google props file. -->
-		<Warning Condition="$(NDKVersion) &gt; 23 AND !Exists('$(VCTargetsPath)Google\Google.Android.Cpp.DiscoverNdk.props')"
-			Text="Android NDK r24 and later doesn't support native Android C++ debugging in VS. Install the Android Game Development VS extension." />
-		<Warning Condition="$(NDKVersion) &lt; 28"
-			Text="Although DarkEdif builds 16KB-aligned with earlier NDK, Android NDK r28+ is required to not produce a warning in Google Play. Install the new NDK into C:\Program Files\AndroidNDK64, restart VS, then select it in Tools > Options menu item, Cross Platform > C++ > Android NDK path." />
 	</Target>
 </Project>

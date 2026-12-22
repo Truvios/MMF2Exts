@@ -5,8 +5,8 @@
 		"About": {
 			"Name": "Lacewing Blue Server",
 			"Author": "Darkwire Software",
-			"Copyright": "Copyright \u00A9 2026 by Darkwire Software",
-			"Comment": "Multiplayer server, for use over LAN or internet. \"Bluewing\" recreation of Lacewing Relay Server. (b%i.3 - Replit Agent revision, %s)",
+			"Copyright": "Copyright \u00A9 2025 by Darkwire Software",
+			"Comment": "Multiplayer server, for use over LAN or internet. \"Bluewing\" recreation of Lacewing Relay Server. (b%i.4 - Replit Agent 2025-base, %s)",
 			"Help": "Help/Lacewing Help.chm",
 			"URL": "https://dark-wire.com/relay/"
 		},
@@ -236,7 +236,6 @@
 					[ 35, "On any message to peer" ]
 				]
 			],
-			[ 63, "On network changed"],
 			"---"
 		],
 		"ExpressionMenu": [
@@ -1230,13 +1229,6 @@
 					[ "Text", "Client name to test" ],
 					[ "Integer", "Channel ID to test" ]
 				]
-			},
-			{
-				"Title": "%o : Network was %0",
-				"Triggered": true,
-				"Parameters": [
-					[ "Text", "Change type (\"added\", \"lost\", or \"changed\" for both)" ]
-				]
 			}
 		],
 		"Expressions": [
@@ -1525,7 +1517,7 @@
 				"Info": "The version of the liblacewing library used to build this extension.",
 				"Type": "Text",
 				"Bold": true,
-				"DefaultState": "Bluewing (b%i.3 - Replit Agent revision, %s) using liblacewing 0.5.4 (Windows/x86)"
+				"DefaultState": "Bluewing (b%i.4 - Replit Agent 2025-base, %s) using liblacewing 0.5.4 (Windows/x86)"
 			},
 			{
 				"Title": "Automatically clear binary",
@@ -1575,7 +1567,7 @@
 		"About": {
 			"Name": "Servidor Lacewing Blue",
 			"Author": "Darkwire Software",
-			"Copyright": "Copyright \u00A9 2026 por Darkwire Software",
+			"Copyright": "Copyright \u00A9 2025 por Darkwire Software",
 			"Comment": "Servidor multijogador para usar em LAN ou através da internet. \"Bluewing\" recriação do Servidor Lacewing Relay. (b%i, %s)",
 			"Help": "Help/BluewingServer.chm",
 			"URL": "https://dark-wire.com/relay/"
@@ -1805,8 +1797,6 @@
 					[ 35, "Em qualquer mensagem enviada ao par" ]
 				]
 			],
-			// PORTUGUESE: RETRANSLATE 1 LINE
-			[ 63, "On network changed" ],
 			"---"
 		],
 		"ExpressionMenu": [
@@ -2808,13 +2798,6 @@
 					[ "Text", "Client name to test" ],
 					[ "Integer", "Channel ID to test" ]
 				]
-			},
-			{
-				"Title": "%o : Network was %0",
-				"Triggered": true,
-				"Parameters": [
-					[ "Text", "Change type (\"added\", \"lost\", \"changed\")" ]
-				]
 			}
 		],
 		"Expressions": [
@@ -3154,7 +3137,7 @@
 		"About": {
 			"Name": "Serveur Lacewing Blue",
 			"Author": "Darkwire Software",
-			"Copyright": "Copyright \u00A9 2026 par Darkwire Software",
+			"Copyright": "Copyright \u00A9 2025 par Darkwire Software",
 			"Comment": "Serveur multijoueur, pour utilisation par LAN ou internet. \"Bluewing\", une refonte de Lacewing Relay Server. (b%i, %s)",
 			"Help": "Help/BluewingServer.chm",
 			"URL": "https://dark-wire.com/relay/"
@@ -3380,7 +3363,6 @@
 					[ 35, "Lors de n'importe quel message à un pair" ]
 				]
 			],
-			[ 63, "On network changed" ],
 			"---"
 		],
 		"ExpressionMenu": [
@@ -4368,13 +4350,6 @@
 				"Parameters": [
 					[ "Text", "Client name to test" ],
 					[ "Integer", "Channel ID to test" ]
-				]
-			},
-			{
-				"Title": "%o : Network was %0",
-				"Triggered": true,
-				"Parameters": [
-					[ "Text", "Change type (\"added\", \"lost\", \"changed\")" ]
 				]
 			}
 		],

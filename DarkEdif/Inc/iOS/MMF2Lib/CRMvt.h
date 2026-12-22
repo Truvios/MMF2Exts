@@ -59,9 +59,3 @@
 -(CMove*)loadMvtExtension:(CObject*)hoPtr withDef:(CMoveDefExtension*)mvDef;
 
 @end
-
-#import "CMove.h"
-#import "CObject.h"
-#import "CObjectCommon.h"
-#import "CCreateObjectInfo.h"
-#import "CMoveDefExtension.h"

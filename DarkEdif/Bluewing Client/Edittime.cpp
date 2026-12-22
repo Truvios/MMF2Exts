@@ -12,9 +12,6 @@
 
 #if EditorBuild
 
-// Used in PrepareAndroidBuild()
-#include <fstream>
-
 // Called once object is created or modified, just after setup.
 // Also called before showing the "Insert an object" dialog if your object
 // has no icon resource
@@ -57,7 +54,6 @@ int FusionAPI CreateObject(mv * mV, LevelObject * loPtr, EDITDATA * edPtr)
 	edPtr->multiThreading = propsJSON[4]["DefaultState"sv];
 	edPtr->timeoutWarningEnabled = propsJSON[5]["DefaultState"sv];
 	edPtr->fullDeleteEnabled = propsJSON[6]["DefaultState"sv];
-	edPtr->expectLANUseOnAndroid = propsJSON[7]["DefaultState"sv];
 
 	// ext version 1 = before Unicode port, 2 = after. Does not mean the properties are UTF16; they're UTF8.
 	edPtr->eHeader.extVersion = 2;
@@ -71,7 +67,7 @@ int FusionAPI CreateObject(mv * mV, LevelObject * loPtr, EDITDATA * edPtr)
 void FusionAPI EditorDisplay(mv *mV, ObjectInfo * oiPtr, LevelObject * loPtr, EDITDATA * edPtr, RECT * rc)
 {
 #pragma DllExportHint
-	cSurface * Surface = WinGetSurface((int) mV->mvIdEditWin);
+	cSurface * Surface = WinGetSurface((int) mV->IdEditWin);
 	if (!Surface)
 		return;
 
@@ -119,7 +115,7 @@ Prop * FusionAPI GetPropValue(mv * mV, EDITDATA * edPtr, unsigned int PropID)
 		if (ID == 0)
 		{
 			char extVerBuffer[256];
-			sprintf_s(extVerBuffer, CurLang["Properties"sv][ID]["DefaultState"sv].c_str(), lacewing::relayclient::buildnum, DE_STRIFY(CONFIG));
+			sprintf_s(extVerBuffer, CurLang["Properties"sv][ID]["DefaultState"sv].c_str(), lacewing::relayclient::buildnum, STRIFY(CONFIG));
 			return new Prop_Str(DarkEdif::UTF8ToTString(extVerBuffer).c_str());
 		}
 		if (ID == 3)
@@ -154,8 +150,6 @@ BOOL FusionAPI GetPropCheck(mv * mV, EDITDATA * edPtr, unsigned int PropID)
 			return edPtr->timeoutWarningEnabled;
 		if (ID == 6)
 			return edPtr->fullDeleteEnabled;
-		if (ID == 7)
-			return edPtr->expectLANUseOnAndroid;
 	}
 
 	DarkEdif::MsgBox::Error(_T("Unknown property"), _T("Unknown property ID %u given to GetPropCheck() call."), ID);
@@ -204,8 +198,6 @@ void FusionAPI SetPropCheck(mv * mV, EDITDATA * edPtr, unsigned int PropID, BOOL
 			return edPtr->timeoutWarningEnabled = (Check != 0), (void)0;
 		if (ID == 6)
 			return edPtr->fullDeleteEnabled = (Check != 0), (void)0;
-		if (ID == 7)
-			return edPtr->expectLANUseOnAndroid = (Check != 0), (void)0;
 	}
 
 
@@ -217,8 +209,6 @@ void FusionAPI SetPropCheck(mv * mV, EDITDATA * edPtr, unsigned int PropID, BOOL
 void FusionAPI PrepareAndroidBuild(mv * mV, EDITDATA * edPtr, LPCTSTR androidDirectoryPathname)
 {
 #pragma DllExportHint
-	std::tstring manifestPath = androidDirectoryPathname;
-	manifestPath += _T("app\\src\\main\\AndroidManifest.xml"sv);
 
 	// Android permissions: 4 is access network state, 6 access wifi state, 12 bluetooth, 13 bluetooth admin, 49 internet,
 	// 114 nfc, 24 change network state, 25 change wifi multicast state, 26 change wifi state
@@ -226,49 +216,19 @@ void FusionAPI PrepareAndroidBuild(mv * mV, EDITDATA * edPtr, LPCTSTR androidDir
 	// The permissions do not 1:1 match the index in the Fusion properties window, so you'll have to loop through them to work out the ID.
 	// They match between CF2.5 and MMF2.0, but 2.0 lacks some permissions (105+, so including NFC).
 
-	std::tstring abortFor = _T("INTERNET"s);
-	do {
-		DWORD hasINTERNETPerm = mvGetAppPropCheck(mV, edPtr, PROPID_APP_ANDROID_PERM_FIRST + 49);
-		if (hasINTERNETPerm != TRUE)
-			break;
+	DWORD hasINTERNETPerm = mvGetAppPropCheck(mV, edPtr, PROPID_APP_ANDROID_PERM_FIRST + 49);
+	if (hasINTERNETPerm == TRUE)
+		return;
 
-		// New perm for Android 16+ NEARBY_WIFI_DEVICES needs enabling for LAN support; CF2.5 296.9 doesn't have it.
-		// https://developer.android.com/privacy-and-security/local-network-permission
-		// When you don't use it for location determining, you should pass "neverForLocation"
-		// <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" / >
-		DWORD hasWiFiDevicesPerm = mvGetAppPropCheck(mV, edPtr, PROPID_APP_ANDROID_PERM_FIRST + 129);
-		if (hasWiFiDevicesPerm == TRUE)
-			return; // we have both perms
-
-		if (!edPtr->expectLANUseOnAndroid)
-			return; // Client is not expecting LAN usage
-
-		abortFor = _T("NEARBY_WIFI_DEVICES"s);
-
-		// We only want nearby wifi devices if targeting 16+.
-		// 258 is prop index of target SDK combo box.
-		Prop* p = mvGetAppPropValue(mV, edPtr, PROPID_APP_FIRST + 258);
-		if (p->GetClassID() != 'DWRD')
-			break;
-
-		// The current combo list in Fusion 296.9:
-		// 6.0, 7.0, 7.1, 8.0, 8.1, 9.0, 10.0, 11.0, 12.0, 12L, 13.0, 14.0, 15.0, 16.0
-		// 16.0 is at 0-based index 13.
-		// This relies on combo list being the same perpetually, so it'll have to be updated if that changes
-		const unsigned int targetSDKComboIndex = ((Prop_UInt*)p)->Value;
-
-		// Required Wi-Fi perm in Android 16+ (API 36+); if it's earlier target, ignore perm missing
-		if (targetSDKComboIndex < 13)
-			return;
-	} while (false);
-
-	DarkEdif::MsgBox::Error(_T("Invalid Android properties!"), _T("To use Bluewing Client, please enable the %s permission in application "
-		"properties under the Android tab.\n"
-		"Aborting Android build by breaking manifest file."), abortFor.c_str());
+	DarkEdif::MsgBox::Error(_T("Invalid Android properties!"), _T("To use Bluewing Client, please enable the INTERNET permission in application "
+		"properties under the Android tab.\nAborting build with a SAXParseException."));
 
 	// Erase the manifest file so the build will fail
-	std::ofstream manifestWriter(manifestPath, std::ios::binary);
-	manifestWriter << "Enable the "sv << DarkEdif::TStringToUTF8(abortFor) << " permission! <!-- from " PROJECT_NAME " -->"sv;
+	std::tstring manifestPath = androidDirectoryPathname;
+	manifestPath += _T("app\\src\\main\\AndroidManifest.xml"sv);
+	FILE* manifest = _tfopen(manifestPath.c_str(), _T("wb"));
+	fputs("<!-- Enable the INTERNET permission! ~love from " PROJECT_NAME " -->", manifest);
+	fclose(manifest);
 }
 
 #endif // EditorBuild

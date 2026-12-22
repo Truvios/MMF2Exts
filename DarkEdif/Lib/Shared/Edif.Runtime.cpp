@@ -1,5 +1,3 @@
-// Suppress warnings for popping up for DE's own internal usage
-#define DARKEDIF_INTERNAL_INCLUDE
 #include "Common.hpp"
 #include "Edif.hpp"
 #include "DarkEdif.hpp"
@@ -11,7 +9,6 @@
 #include "MMF2Lib/CRunApp.h"
 #include "MMF2Lib/CRCom.h"
 #include "MMF2Lib/CRSpr.h"
-#include "MMF2Lib/CRunFrame.h"
 #endif
 
 struct EdifGlobal
@@ -102,12 +99,10 @@ std::vector<short> qualToOi::HalfVector(std::size_t first)
 		get_OiList(0);
 	for (std::size_t i = first; i < OiAndOiListLength; i += 2)
 		list.push_back(OiAndOiList[i]);
-#elif defined(__APPLE__)
+#else // apple
 	const short* const qoiList = ((CQualToOiList*)this)->qoiList;
 	for (std::size_t i = first; qoiList[i] != -1; i += 2)
 		list.push_back(qoiList[i]);
-#else
-	#error Unexpected platform
 #endif
 	return list;
 }
@@ -118,53 +113,12 @@ std::vector<short> qualToOi::GetAllOi() {
 	return HalfVector(0);
 }
 
-const TCHAR * CRunFrameMultiPlat::get_name()
-{
-#ifdef _WIN32
-	return name;
-#elif defined(__APPLE__)
-	return [((CRunFrame*)this)->frameName UTF8String];
-#elif defined(__ANDROID__)
-	if (frameName.empty())
-	{
-		const jfieldID fieldID = threadEnv->GetFieldID(meClass, "frameName", "Ljava/lang/String;");
-		JNIExceptionCheck();
-		JavaAndCString javaFrameName((jstring)threadEnv->GetObjectField(me, fieldID));
-		frameName = std::string(javaFrameName.str());
-	}
-	return frameName.c_str();
-#else
-#error Unexpected platform
-#endif
-}
-
-int CRunAppMultiPlat::get_nCurrentFrame()
-{
-#ifdef _WIN32
-	return nCurrentFrame;
-#elif defined(__APPLE__)
-	return ((CRunApp*)this)->currentFrame;
-#elif defined(__ANDROID__)
-	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	if (!nCurrentFrame.has_value())
-	{
-		static jfieldID fieldID = threadEnv->GetFieldID(meClass, "currentFrame", "I");
-		JNIExceptionCheck();
-		nCurrentFrame = threadEnv->GetIntField(me, fieldID);
-		JNIExceptionCheck();
-	}
-	return nCurrentFrame.value();
-#else
-#error Unexpected platform
-#endif
-}
-
 CRunAppMultiPlat* CRunAppMultiPlat::get_ParentApp() {
 #ifdef _WIN32
 	return ParentApp;
 #elif defined(__APPLE__)
 	return (CRunAppMultiPlat*)((CRunApp*)this)->parentApp;
-#elif defined(__ANDROID__)
+#else // Android
 	if (!parentApp && !parentAppIsNull)
 	{
 		// Application/CRunApp parentApp
@@ -178,18 +132,15 @@ CRunAppMultiPlat* CRunAppMultiPlat::get_ParentApp() {
 			parentAppIsNull = true;
 	}
 	return parentApp.get();
-#else
-	#error Unexpected platform
 #endif
 }
 
-// Gets current Fusion frame number (1+)
 std::size_t CRunAppMultiPlat::GetNumFusionFrames() {
 #ifdef _WIN32
-	return hdr.gaNbFrames;
+	return hdr.NbFrames;
 #elif defined(__APPLE__)
 	return (std::size_t)((CRunApp*)this)->gaNbFrames;
-#elif defined(__ANDROID__)
+#else // Android
 	if (numTotalFrames == 0)
 	{
 		jfieldID fieldID = threadEnv->GetFieldID(meClass, "gaNbFrames", "I");
@@ -199,110 +150,8 @@ std::size_t CRunAppMultiPlat::GetNumFusionFrames() {
 		numTotalFrames = (std::size_t)totalFrames;
 	}
 	return numTotalFrames;
-#else
-	#error Unexpected platform
 #endif
 }
-
-// Gets frame pointer
-CRunFrameMultiPlat* CRunAppMultiPlat::get_Frame()
-{
-#ifdef _WIN32
-	return Frame;
-#elif defined(__APPLE__)
-	return (CRunFrameMultiPlat *)((CRunApp*)this)->frame;
-#elif defined(__ANDROID__)
-	if (!frame)
-	{
-		const jfieldID fieldID = threadEnv->GetFieldID(meClass, "frame", "LApplication/CRunFrame;");
-		JNIExceptionCheck();
-		const jobject javaCurrentFrame = threadEnv->GetObjectField(me, fieldID);
-		JNIExceptionCheck();
-		assert(javaCurrentFrame); // should never be null
-		frame = std::make_unique<CRunFrameMultiPlat>(javaCurrentFrame, runtime);
-	}
-	return frame.get();
-#else
-#error Unexpected platform
-#endif
-}
-
-// Gets application name
-const TCHAR * CRunAppMultiPlat::get_name()
-{
-#ifdef _WIN32
-	// TODO: Is this ANSI or Unicode?
-	return name;
-#elif defined(__APPLE__)
-	// NSString to C++ string
-	return [((CRunApp*)this)->appName UTF8String];
-#elif defined(__ANDROID__)
-	if (appName.empty())
-	{
-		const jfieldID fieldID = threadEnv->GetFieldID(meClass, "appName", "Ljava/lang/String;");
-		JNIExceptionCheck();
-		JavaAndCString javaAppName((jstring)threadEnv->GetObjectField(me, fieldID));
-		JNIExceptionCheck();
-		appName = std::tstring(javaAppName.str());
-	}
-	return appName.c_str();
-#else
-#error Unexpected platform
-#endif
-}
-
-// Gets application filepath
-const TCHAR * CRunAppMultiPlat::get_appFileName()
-{
-#ifdef _WIN32
-	// TODO: Is this ANSI or Unicode?
-	return appFileName;
-#elif defined(__ANDROID__) || defined(__APPLE__)
-	LOGV("Reading CRunAppMultiPlat::appFileName variable, not available in non-Windows\n");
-	return "<Not available in non-Windows>";
-#else
-#error Unexpected platform
-#endif
-}
-// Gets editor filepath
-const TCHAR * CRunAppMultiPlat::get_editorFileName()
-{
-#ifdef _WIN32
-	// TODO: Is this ANSI or Unicode?
-	return editorFileName;
-#elif defined(__APPLE__)
-	// NSString to C++ string
-	return [((CRunApp*)this)->appEditorPathname UTF8String];
-#elif defined(__ANDROID__)
-	// available in chunk CHUNK_APPEDITORFILENAME 0x222E, but high effort
-	LOGV("Reading CRunAppMultiPlat::editorFileName variable, not available in Android\n");
-	return "<Not available in Android>";
-#else
-#error Unexpected platform
-#endif
-}
-
-// Gets original MFA filepath
-const TCHAR * CRunAppMultiPlat::get_targetFileName()
-{
-#ifdef _WIN32
-	// TODO: Is this ANSI or Unicode?
-	return targetFileName;
-#elif defined(__APPLE__)
-	// NSString to C++ string
-	return [((CRunApp*)this)->appTargetPathname UTF8String];
-#elif defined(__ANDROID__)
-	// available in chunk CHUNK_APPTARGETFILENAME 0x222F, but high effort
-	LOGV("Reading CRunAppMultiPlat::targetFileName variable, not available in Android\n");
-	return "<Not available in Android>";
-#else
-#error Unexpected platform
-#endif
-}
-
-
-// Static definition
-int Edif::Runtime::actionLoopIncrement = 0;
 
 #if TEXT_OEFLAG_EXTENSION
 std::uint32_t Edif::Runtime::GetRunObjectTextColor() const
@@ -351,7 +200,6 @@ Edif::Runtime::Runtime(Extension * ext) : hoPtr(ext->rdPtr->get_rHo()), ext(ext)
 	ObjectSelection(hoPtr->get_AdRunHeader())
 {
 	SDKPointer = Edif::SDK;
-	DarkEdif::LateInit(ext);
 }
 
 Edif::Runtime::~Runtime()
@@ -363,6 +211,7 @@ void Edif::Runtime::Rehandle()
 	CallRunTimeFunction2(hoPtr, RFUNCTION::REHANDLE, 0, 0);
 }
 
+//static int steadilyIncreasing = 0;
 void Edif::Runtime::GenerateEvent(int EventID)
 {
 	auto rhPtr = hoPtr->hoAdRunHeader;
@@ -375,8 +224,8 @@ void Edif::Runtime::GenerateEvent(int EventID)
 
 	// This action count won't be reset, so to allow multiple of the same event with different object selection,
 	// we change the count every time, and in an increasing manner.
-	rhPtr->SetRH2ActionCount(oldActionCount + (++actionLoopIncrement));
-	rhPtr->SetRH2ActionLoopCount(0);
+	//rhPtr->SetRH2ActionCount(oldActionCount + (++steadilyIncreasing));
+	//rhPtr->SetRH2ActionLoopCount(0);
 
 	// Saving tokens allows events to be run from inside expressions
 	// https://community.clickteam.com/forum/thread/108993-application-crashed-in-some-cases-when-calling-an-event-via-expression/?postID=769763#post769763
@@ -425,7 +274,6 @@ TCHAR * Edif::Runtime::CopyString(const TCHAR * String)
 
 	TCHAR * New = NULL;
 	New = (TCHAR *) Allocate(_tcslen(String) + 1);
-#pragma warning(suppress:4996)
 	_tcscpy(New, String);
 
 	return New;
@@ -438,7 +286,6 @@ char * Edif::Runtime::CopyStringEx(const char * String)
 
 	char * New = NULL;
 	New = (char *)CallRunTimeFunction2(hoPtr, RFUNCTION::GET_STRING_SPACE_EX, 0, (strlen(String) + 1) * sizeof(char));
-#pragma warning(suppress:4996)
 	strcpy(New, String);
 
 	return New;
@@ -452,7 +299,6 @@ wchar_t * Edif::Runtime::CopyStringEx(const wchar_t * String)
 
 	wchar_t * New = NULL;
 	New = (wchar_t *)CallRunTimeFunction2(hoPtr, RFUNCTION::GET_STRING_SPACE_EX, 0, (wcslen(String) + 1) * sizeof(wchar_t));
-#pragma warning(suppress:4996)
 	wcscpy(New, String);
 
 	return New;
@@ -548,7 +394,7 @@ bool Edif::Runtime::IsHWACapableRuntime()
 	// Consider using GetAppDisplayMode() >= SurfaceDriver::Direct3D9 for "HWA with shaders" detection.
 	// Note Direct3D8 is greater than Direct3D9.
 
-	return hoPtr->hoAdRunHeader->rh4.rh4Mv->mvCallFunction(NULL, CallFunctionIDs::ISHWA, 0, 0, 0) == 1;
+	return hoPtr->hoAdRunHeader->rh4.rh4Mv->CallFunction(NULL, CallFunctionIDs::ISHWA, 0, 0, 0) == 1;
 }
 
 SurfaceDriver Edif::Runtime::GetAppDisplayMode()
@@ -565,7 +411,7 @@ SurfaceDriver Edif::Runtime::GetAppDisplayMode()
 		constexpr int GAOF_D3D11 = GAOF_D3D9 | GAOF_D3D8;
 
 		// No need to find parent-most app; subapps have same OtherFlags
-		const int i = hoPtr->hoAdRunHeader->rhApp->hdr.gaOtherFlags;
+		const int i = hoPtr->hoAdRunHeader->rhApp->hdr.OtherFlags;
 
 		if ((i & GAOF_DDRAWEITHER) != 0)
 			sd = SurfaceDriver::DirectDraw;
@@ -621,7 +467,7 @@ void FusionAPI SetRunObjectTextColor(RUNDATA* rdPtr, COLORREF rgb)
 bool Edif::Runtime::IsUnicode()
 {
 #ifdef _WIN32
-	return hoPtr->hoAdRunHeader->rh4.rh4Mv->mvCallFunction(NULL, CallFunctionIDs::ISUNICODE, 0, 0, 0) == 1;
+	return hoPtr->hoAdRunHeader->rh4.rh4Mv->CallFunction(NULL, CallFunctionIDs::ISUNICODE, 0, 0, 0) == 1;
 #else
 	// At this point in DarkEdif dev, Unicode is assumed in non-Windows runtime, as it's assumed to be CF2.5.
 	// This is because the Android exporter in Fusion 2.0 only went to Android OS v4.3, API 18,
@@ -821,7 +667,7 @@ RunObjectMultiPlatPtr Edif::Runtime::RunObjPtrFromFixed(int fixedvalue)
 {
 	int index = fixedvalue & 0x0000FFFF;
 
-	if ((size_t)index >= hoPtr->get_AdRunHeader()->get_MaxObjects())
+	if (index < 0 || (size_t)index >= hoPtr->get_AdRunHeader()->get_MaxObjects())
 		return NULL;
 
 	auto theObject = hoPtr->get_AdRunHeader()->GetObjectListOblOffsetByIndex(index);
@@ -919,16 +765,15 @@ objectsList* RunHeader::get_ObjectList() {
 }
 objInfoList* RunHeader::GetOIListByIndex(std::size_t index)
 {
-	if (index >= GetNumberOi())
+	if ((std::size_t)rhNumberOi <= index)
 	{
 		LOGE(_T("RunHeader::GetOIListByIndex() was passed invalid OIList index %zu, are you passing a OI instead?\n"), index);
 		return nullptr;
 	}
 
 	assert(DarkEdif::ObjectSelection::oiListItemSize != 0 || index == 0); // first time is index 0
+	assert((std::size_t)rhNumberOi > index); // invalid OI
 
-	// rhOiList is sparse, and AllOiListIterator may search by index, so finding a null oiList is allowed
-	// Some rhOiList is -1 instead of null
 	return (objInfoList*)(((std::uint8_t*)rhOiList) + DarkEdif::ObjectSelection::oiListItemSize * index);
 }
 event2* RunHeader::GetRH4ActionStart() {
@@ -946,32 +791,12 @@ EventGroupMP * RunHeader::get_EventGroup() {
 	return rhEventGroup;
 }
 std::size_t RunHeader::GetNumberOi() {
-	// Windows runtime includes one invalid Oi at the end of list as part of count,
-	// but may in fact include several invalid at the end!
-	// Not sure how these happen or if they're cross-platform problems.
-	// I've reproduced in the example EXE, but reproducing didn't work.
-	// I inspected platform incompatible exts,
-	// exts that have MFX but refuse to load, global events, global objects,
-	// copy-pasted objects from another frame, etc.
-	// I have yet to find invalids midway in the list though, just extra at end.
-	std::size_t numOi = rhNumberOi - 1;
-
-	// Don't use GetOIListByIndex(), it'd recurse back here
-	while (numOi > 0 && ((objInfoList *) ((char *)rhOiList) + (DarkEdif::ObjectSelection::oiListItemSize * (numOi - 1)))->oilOi < 0)
-		--numOi;
-	return numOi;
+	return rhNumberOi - 1; // Windows runtime includes an invalid Oi at the end of list as part of count
 }
-qualToOi* RunHeader::GetQualToOiListByOffset(std::size_t offset) {
-	// Windows edits the offset calculation if the app setting "Fix qualifier limit error" is on.
-	// Since CF2.5 296.06, you can read the offset of 1 or 8 from rhQualToOiListSize;
-	// prior to that, it's always 1-byte.
-	if (!rhQualToOiList)
-		return nullptr;
-	return (qualToOi*)(((std::uint8_t*)rhQualToOiList) + ((offset & 0x7FFF) * std::max(1U, rhQualToOiListSize)));
+qualToOi* RunHeader::GetQualToOiListByOffset(std::size_t byteOffset) {
+	return (qualToOi*)(((std::uint8_t*)rhQualToOiList) + (byteOffset & 0x7FFF));
 }
 RunObjectMultiPlatPtr RunHeader::GetObjectListOblOffsetByIndex(std::size_t index) {
-	if (index >= get_MaxObjects())
-		return nullptr;
 	return rhObjectList[index].oblOffset;
 }
 
@@ -1239,10 +1064,8 @@ void objInfoList::set_EventCountOR(int ec) {
 	oilEventCountOR = ec;
 }
 short objInfoList::get_QualifierByIndex(const std::size_t index) {
-	if (index >= MAX_QUALIFIERS) {
-		LOGE(_T("Invalid qualifier index read: expected 0 to 7, got %zu.\n"), index);
-		return -1;
-	}
+	if (index > 7) // unsigned
+		LOGF(_T("Invalid qualifier index read: expected 0 to 7, got %zu.\n"), index);
 	return oilQualifiers[index];
 }
 CreateObjectInfo::Flags CreateObjectInfo::get_flags() const {
@@ -1315,7 +1138,7 @@ void Edif::Runtime::WriteGlobal(const TCHAR * name, void * Value)
 	while (rhPtr->rhApp->ParentApp)
 		rhPtr = rhPtr->rhApp->ParentApp->Frame->rhPtr;
 
-	EdifGlobal * Global = (EdifGlobal *) rhPtr->rh4.rh4Mv->mvGetExtUserData(rhPtr->rhApp, hInstLib);
+	EdifGlobal * Global = (EdifGlobal *) rhPtr->rh4.rh4Mv->GetExtUserData(rhPtr->rhApp, hInstLib);
 
 	if (!Global)
 	{
@@ -1326,7 +1149,7 @@ void Edif::Runtime::WriteGlobal(const TCHAR * name, void * Value)
 
 		Global->Next = 0;
 
-		rhPtr->rh4.rh4Mv->mvSetExtUserData(rhPtr->rhApp, hInstLib, Global);
+		rhPtr->rh4.rh4Mv->SetExtUserData(rhPtr->rhApp, hInstLib, Global);
 
 		return;
 	}
@@ -1361,7 +1184,7 @@ void * Edif::Runtime::ReadGlobal(const TCHAR * name)
 	while (rhPtr->rhApp->ParentApp)
 		rhPtr = rhPtr->rhApp->ParentApp->Frame->rhPtr;
 
-	EdifGlobal * Global = (EdifGlobal *) rhPtr->rh4.rh4Mv->mvGetExtUserData(rhPtr->rhApp, hInstLib);
+	EdifGlobal * Global = (EdifGlobal *) rhPtr->rh4.rh4Mv->GetExtUserData(rhPtr->rhApp, hInstLib);
 
 	while (Global)
 	{
@@ -1440,31 +1263,31 @@ Edif::Runtime::Runtime(Extension* ext, jobject javaExtPtr2) : ext(ext),
 {
 	SDKPointer = Edif::SDK;
 	std::string exc;
-	javaExtPtrClass = global(threadEnv->GetObjectClass(javaExtPtr), "Extension::javaExtPtrClass from Extension ctor");
+	javaExtPtrClass = global(mainThreadJNIEnv->GetObjectClass(javaExtPtr), "Extension::javaExtPtrClass from Extension ctor");
 	if (javaExtPtrClass.invalid()) {
 		exc = GetJavaExceptionStr();
 		LOGE("Could not get javaExtPtrClass, got exception %s.\n", exc.c_str());
 	}
 
-	jfieldID javaHoField = threadEnv->GetFieldID(javaExtPtrClass, "ho", "LObjects/CExtension;");
+	jfieldID javaHoField = mainThreadJNIEnv->GetFieldID(javaExtPtrClass, "ho", "LObjects/CExtension;");
 	if (javaHoField == NULL) {
 		exc = GetJavaExceptionStr();
 		LOGE("Could not get javaHoField, got exception %s.\n", exc.c_str());
 	}
 
-	javaHoObject = global(threadEnv->GetObjectField(javaExtPtr, javaHoField), "Extension::javaHoObject from Extension ctor");
+	javaHoObject = global(mainThreadJNIEnv->GetObjectField(javaExtPtr, javaHoField), "Extension::javaHoObject from Extension ctor");
 	if (javaHoObject.invalid()) {
 		exc = GetJavaExceptionStr();
 		LOGE("Could not get javaHoObject, got exception %s.\n", exc.c_str());
 	}
 
-	javaHoClass = global(threadEnv->GetObjectClass(javaHoObject), "Extension::javaHoClass from Extension ctor");
+	javaHoClass = global(mainThreadJNIEnv->GetObjectClass(javaHoObject), "Extension::javaHoClass from Extension ctor");
 	if (javaHoClass.invalid()) {
 		exc = GetJavaExceptionStr();
 		LOGE("Could not find javaHoClass method, got exception %s.\n", exc.c_str());
 	}
 
-	javaCEventClass = global(threadEnv->FindClass("Events/CEvent"), "CEvent class");
+	javaCEventClass = global(mainThreadJNIEnv->FindClass("Events/CEvent"), "CEvent class");
 	if (javaCEventClass.invalid()) {
 		exc = GetJavaExceptionStr();
 		LOGE("Could not find javaCEventClass method, got exception %s.\n", exc.c_str());
@@ -1497,6 +1320,7 @@ Edif::Runtime::~Runtime()
 {
 }
 
+extern thread_local JNIEnv * threadEnv;
 void Edif::Runtime::Rehandle()
 {
 	static jmethodID javaMethodID = threadEnv->GetMethodID(javaHoClass.ref, "reHandle", "()V");
@@ -1504,6 +1328,7 @@ void Edif::Runtime::Rehandle()
 	// GenEdifFunction reHandle
 }
 
+static int steadilyIncreasing = 0;
 void Edif::Runtime::GenerateEvent(int EventID)
 {
 	const auto& rhPtr = this->ObjectSelection.pExtension->rhPtr;
@@ -1517,7 +1342,7 @@ void Edif::Runtime::GenerateEvent(int EventID)
 
 	// This action count won't be reset, so to allow multiple of the same event with different object selection,
 	// we change the count every time, and in an increasing manner.
-	rhPtr->SetRH2ActionCount(oldActionCount + (++actionLoopIncrement));
+	rhPtr->SetRH2ActionCount(oldActionCount + (++steadilyIncreasing));
 	rhPtr->SetRH2ActionLoopCount(0);
 
 	// In older Fusion builds, the expression token became invalidated and that was the only problem.
@@ -1587,194 +1412,39 @@ wchar_t * Edif::Runtime::CopyStringEx(const wchar_t * String) {
 	return (wchar_t *)String;
 }
 
-#ifdef DARKEDIF_SIGNAL_HANDLERS
-#include <iostream>
-#include <iomanip>
-#include <unwind.h>
-#include <dlfcn.h>
-#include <cxxabi.h>
-
-namespace DarkEdif::Android { void SetupSignalHandlers(const char*); void RemoveSignalHandlers(); }
-struct BacktraceState
-{
-	void ** current;
-	void ** end;
-};
-
-static _Unwind_Reason_Code unwindCallback(struct _Unwind_Context * context, void * arg)
-{
-	BacktraceState * state = static_cast<BacktraceState *>(arg);
-	uintptr_t pc = _Unwind_GetIP(context);
-	if (pc) {
-		if (state->current == state->end) {
-			return _URC_END_OF_STACK;
-		}
-		else {
-			*state->current++ = reinterpret_cast<void *>(pc);
-		}
-	}
-	return _URC_NO_REASON;
-}
-
-// Taken from https://stackoverflow.com/a/28858941
-size_t captureBacktrace(void ** buffer, size_t max)
-{
-	BacktraceState state = { buffer, buffer + max };
-	_Unwind_Backtrace(unwindCallback, &state);
-
-	return state.current - buffer;
-}
-void dumpBacktrace(std::ostream & os, void ** buffer, size_t count)
-{
-	os << "Call stack, last function is bottommost:\n"sv;
-	size_t outputMemSize = 512;
-	char outputMem[outputMemSize];
-
-	for (int idx = count - 1; idx >= 0; idx--) {
-		//	for (size_t idx = 0; idx < count; ++idx) {
-		const void * addr = buffer[idx];
-		const char * symbol = "";
-
-		Dl_info info;
-		if (dladdr(addr, &info) && info.dli_sname) {
-			symbol = info.dli_sname;
-		}
-		memset(outputMem, 0, outputMemSize);
-		int status = 0;
-		abi::__cxa_demangle(symbol, outputMem, &outputMemSize, &status);
-		os << "  #"sv << std::setw(2) << idx << ": "sv << addr << "  "sv << (status == 0 ? outputMem : symbol) << '\n';
-	}
-}
-//int signalCatches[] = { SIGABRT, SIGSEGV, SIGBUS, SIGPIPE };
-struct Signal {
-	int signalNum;
-	const char * signalName;
-	Signal(int s, const char * n) : signalNum(s), signalName(n) {}
-};
-static Signal signalCatches[] = {
-	// sync signals (always sent to causing thread)
-	{SIGSEGV, "SIGSEGV"},
-	{SIGBUS, "SIGBUS"},
-	{SIGFPE, "SIGFPE"},
-	{SIGILL, "SIGILL"},
-	{SIGSYS, "SIGSYS"},
-	// SIGABRT: ignore, we want aborts to abort; if this is changed, note LOGF calls it
-	// SIGTRAP: ignore, used for breakpoints; note DarkEdif::BreakIfDebuggerAttached() only raises SIGTRAP if debugger not detected
-	// async signals:
-	{SIGPIPE, "SIGPIPE"},
-	// Don't try to catch 33, SIGLWP?, it's the signal used for dumping threads post-abort
-};
-
-#define ALT_STACK_SIZE (SIGSTKSZ + 4096)
-
-stack_t alt_stack;
-
-static void signal_handler(const int code, siginfo_t * const si, void * const sc)
-{
-	static size_t numCatches = 0;
-	if (++numCatches > 3) {
-		exit(0);
-		return;
-	}
-
-#if DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_ERROR
-	const char * signalName = "Unknown";
-	for (std::size_t i = 0; i < std::size(signalCatches); ++i)
-	{
-		if (signalCatches[i].signalNum == code)
-		{
-			signalName = signalCatches[i].signalName;
-			break;
-		}
-	}
-#endif
-
-	const size_t max = 30;
-	void * buffer[max];
-	std::ostringstream oss;
-
-	dumpBacktrace(oss, buffer, captureBacktrace(buffer, max));
-
-	LOGE("signal code raised: %d, %s.\n", code, signalName);
-	LOGI("%s\n", oss.str().c_str());
-	// Breakpoint
-#ifdef _DEBUG
-	raise(SIGTRAP);
-#endif
-}
-void DarkEdif::Android::SetupSignalHandlers(const char * threadName)
-{
-	if (DarkEdif::IsDebuggerAttached())
-		return LOGI(_T("Not setting up signal handlers on thread %s: attached debugger detected."), threadName);
-
-	alt_stack.ss_sp = malloc(ALT_STACK_SIZE);
-	if (!alt_stack.ss_sp)
-		LOGF(_T("Setup of alt stack failed, couldn't allocate %d"), ALT_STACK_SIZE);
-	alt_stack.ss_size = ALT_STACK_SIZE;
-	alt_stack.ss_flags = 0;
-
-	if (sigaltstack(&alt_stack, NULL) != 0)
-		LOGF(_T("Setup of alt stack failed, error %d"), errno);
-
-	for (std::size_t i = 0; i < std::size(signalCatches); ++i)
-	{
-		struct sigaction sa;
-		struct sigaction sa_old;
-		memset(&sa, 0, sizeof(sa));
-		sigemptyset(&sa.sa_mask);
-#ifdef __INTELLISENSE__
-		sa.sa_handler = (sig_t)(void*)signal_handler;
-#else
-		sa.sa_sigaction = signal_handler;
-#endif
-		// Flags: handler takes three params, and should run on alternative stack (good for memory corruption)
-		sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-		if (sigaction(signalCatches[i].signalNum, &sa, &sa_old) != 0) {
-			LOGW("Failed to set up %s sigaction.\n", signalCatches[i].signalName);
-		}
-		// sigaction64 is not needed; on 64-bit variants it is basically the same as sigaction
-	}
-
-	LOGI("Set up %zu signal handlers.\n", std::size(signalCatches));
-}
-
-void DarkEdif::Android::RemoveSignalHandlers()
-{
-	for (int i = 0; i < std::size(signalCatches); ++i)
-		signal(signalCatches[i].signalNum, SIG_DFL);
-}
-
-#endif // DARKEDIF_SIGNAL_HANDLERS
-
-void Edif::Runtime::AttachJVMAccessForThisThread(const char* threadName, bool asDaemon)
+JNIEnv * Edif::Runtime::AttachJVMAccessForThisThread(const char * threadName, bool asDaemon)
 {
 	const auto thisThreadID = std::this_thread::get_id();
-
 	if (threadEnv != nullptr)
-		return LOGF("Thread ID %s already has JNI access.\n", ThreadIDToStr(thisThreadID).c_str());
+	{
+		LOGF("Thread ID %s already has JNI access.\n", ThreadIDToStr(thisThreadID).c_str());
+		return nullptr;
+	}
 
 	pthread_setname_np(pthread_self(), threadName);
 
-	JavaVMAttachArgs args = {};
-	args.name = threadName;
-	args.group = NULL;
-	args.version = JNI_VERSION_1_6;
+	JavaVMAttachArgs args = {
+		.name = threadName,
+		.group = NULL,
+		.version = JNI_VERSION_1_6
+	};
+
 	// Daemon means the JVM won't keep the app running if this thread is still alive.
 	// Do you want main thread exiting to choose whether the app is running or not?
 	jint error;
 	if (asDaemon)
-		error = global_vm->AttachCurrentThreadAsDaemon((JNIEnv**)&threadEnv, &args);
+		error = global_vm->AttachCurrentThreadAsDaemon(&threadEnv, &args);
 	else
-		error = global_vm->AttachCurrentThread((JNIEnv **)&threadEnv, &args);
+		error = global_vm->AttachCurrentThread(&threadEnv, &args);
 	if (error != JNI_OK)
-		return LOGF("Couldn't attach thread %s (ID %s) to JNI, AttachCurrentThread%s error %i.\n",
+	{
+		LOGF("Couldn't attach thread %s (ID %s) to JNI, AttachCurrentThread%s error %i.\n",
 			threadName, ThreadIDToStr(thisThreadID).c_str(), asDaemon ? "AsDaemon" : "", error);
+		return nullptr;
+	}
 	LOGV("Attached thread %s (ID %s) to JNI.\n", threadName, ThreadIDToStr(thisThreadID).c_str());
 	JNIExceptionCheck();
-
-#ifdef DARKEDIF_SIGNAL_HANDLERS
-	DarkEdif::Android::SetupSignalHandlers(threadName);
-#endif // DARKEDIF_SIGNAL_HANDLERS
+	return threadEnv;
 }
 void Edif::Runtime::DetachJVMAccessForThisThread()
 {
@@ -1794,6 +1464,10 @@ void Edif::Runtime::DetachJVMAccessForThisThread()
 	LOGV("Detached thread ID %s from JNI OK.\n", ThreadIDToStr(thisThreadID).c_str());
 
 	threadEnv = nullptr;
+}
+JNIEnv * Edif::Runtime::GetJNIEnvForThisThread()
+{
+	return threadEnv;
 }
 
 
@@ -2018,25 +1692,25 @@ short Edif::Runtime::GetOIListIndexFromObjectParam(std::size_t paramIndex)
 {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (*(long *)&paramIndex < 0)
-		raise(SIGTRAP);
+		raise(SIGINT);
 	// read evtPtr.evtParams[paramIndex] as PARAM_OBJECT
-	static jfieldID evtParamsFieldID = threadEnv->GetFieldID(this->javaCEventClass.ref, "evtParams", "[LParams/CParam;");
+	static jfieldID evtParamsFieldID = mainThreadJNIEnv->GetFieldID(this->javaCEventClass.ref, "evtParams", "[LParams/CParam;");
 	JNIExceptionCheck();
-	jobjectArray evtParams = (jobjectArray)threadEnv->GetObjectField(curCEvent, evtParamsFieldID);
+	jobjectArray evtParams = (jobjectArray)mainThreadJNIEnv->GetObjectField(curCEvent, evtParamsFieldID);
 	JNIExceptionCheck();
-	jobject thisParam = threadEnv->GetObjectArrayElement(evtParams, paramIndex);
+	jobject thisParam = mainThreadJNIEnv->GetObjectArrayElement(evtParams, paramIndex);
 	JNIExceptionCheck();
 #ifdef _DEBUG
-	jint pParamCode = threadEnv->GetShortField(thisParam, threadEnv->GetFieldID(threadEnv->GetObjectClass(thisParam), "code", "S"));
+	jint pParamCode = mainThreadJNIEnv->GetShortField(thisParam, mainThreadJNIEnv->GetFieldID(mainThreadJNIEnv->GetObjectClass(thisParam), "code", "S"));
 	JNIExceptionCheck();
 	if ((Params)pParamCode != Params::Object)
 		LOGE(_T("GetOIListIndexFromObjectParam: Returning a OI for a non-Object parameter.\n"));
 #endif
 	// Read the equivalent of evp.W[0]
-	jshort oiList = threadEnv->GetShortField(thisParam, threadEnv->GetFieldID(threadEnv->GetObjectClass(thisParam), "oiList", "S"));
+	jshort oiList = mainThreadJNIEnv->GetShortField(thisParam, mainThreadJNIEnv->GetFieldID(mainThreadJNIEnv->GetObjectClass(thisParam), "oiList", "S"));
 	JNIExceptionCheck();
 #if defined(_DEBUG) && (DARKEDIF_LOG_MIN_LEVEL <= DARKEDIF_LOG_DEBUG)
-	jshort oi = threadEnv->GetShortField(thisParam, threadEnv->GetFieldID(threadEnv->GetObjectClass(thisParam), "oi", "S"));
+	jshort oi = mainThreadJNIEnv->GetShortField(thisParam, mainThreadJNIEnv->GetFieldID(mainThreadJNIEnv->GetObjectClass(thisParam), "oi", "S"));
 	JNIExceptionCheck();
 	LOGD(_T("GetOIListIndexFromObjectParam: Returning OiList %hi (%#04hx; non-qual: %hi, %#04hx), oi is %hi (%#04hx; non-qual: %hi, %#04hx).\n"),
 		oiList, oiList, (short)(oiList & 0x7FFF), (short)(oiList & 0x7FFF), oi, oi, (short)(oi & 0x7FFF), (short)(oi & 0x7FFF));
@@ -2067,7 +1741,7 @@ ProjectFunc void setRunObjectTextColor(JNIEnv*, jobject, jlong ext, int rgb) {
 
 
 // Edit this to monitor specific jobject/jclass references. End with null.
-const char * const globalToMonitor[] = { NULL };
+const char * globalToMonitor[] = { NULL };
 
 // Gets the RH2 event count, used in object selection
 int RunHeader::GetRH2EventCount()
@@ -2169,7 +1843,7 @@ objInfoList * RunHeader::GetOIListByIndex(std::size_t index)
 	}
 
 	if ((long)index < 0)
-		raise(SIGTRAP);
+		raise(SIGINT);
 
 	return &OiListArray[index];
 }
@@ -2185,7 +1859,7 @@ jobjectArray RunHeader::GetOiList()
 	JNIExceptionCheck();
 	for (int i = 0; i < OiListLength; ++i)
 	{
-		jobject item = threadEnv->GetObjectArrayElement(OiList, i);
+		jobject item = mainThreadJNIEnv->GetObjectArrayElement(OiList, i);
 		JNIExceptionCheck();
 		OiListArray.emplace_back(objInfoList{ i, this, item, runtime });
 	}
@@ -2269,7 +1943,7 @@ CEventProgram* RunHeader::get_EventProgram() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!eventProgram)
 	{
-		jobject eventProgramJava = threadEnv->GetObjectField(crun, eventProgramFieldID);
+		jobject eventProgramJava = mainThreadJNIEnv->GetObjectField(crun, eventProgramFieldID);
 		JNIExceptionCheck();
 
 		eventProgram = std::make_unique<CEventProgram>(eventProgramJava, runtime);
@@ -2287,7 +1961,7 @@ RunHeader::RunHeader(jobject me, jclass meClass, Edif::Runtime* runtime) :
 		// CEventProgram rh4CurToken
 		rh4CurTokenFieldID = threadEnv->GetFieldID(crunClass, "rh4CurToken", "I");
 		JNIExceptionCheck();
-		eventProgramFieldID = threadEnv->GetFieldID(crunClass, "rhEvtProg", "LEvents/CEventProgram;");
+		eventProgramFieldID = mainThreadJNIEnv->GetFieldID(crunClass, "rhEvtProg", "LEvents/CEventProgram;");
 		JNIExceptionCheck();
 
 		oiListFieldID = threadEnv->GetFieldID(crunClass, "rhOiList", "[LRunLoop/CObjInfo;");
@@ -2344,9 +2018,9 @@ EventGroupMP * CEventProgram::get_eventGroup() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!eventGrp)
 	{
-		jfieldID rhEventProgFieldID = threadEnv->GetFieldID(meClass, "rhEventGroup", "LEvents/CEventGroup;");
+		jfieldID rhEventProgFieldID = mainThreadJNIEnv->GetFieldID(meClass, "rhEventGroup", "LEvents/CEventGroup;");
 		JNIExceptionCheck();
-		jobject eventGroupJava = threadEnv->GetObjectField(me, rhEventProgFieldID);
+		jobject eventGroupJava = mainThreadJNIEnv->GetObjectField(me, rhEventProgFieldID);
 		JNIExceptionCheck();
 		// This can be null, if running events from Handle tick.
 		if (eventGroupJava != nullptr)
@@ -2391,9 +2065,9 @@ void CEventProgram::InvalidatedByNewGeneratedEvent()
 }
 void CEventProgram::SetEventGroup(jobject grp)
 {
-	jfieldID rhEventProgFieldID = threadEnv->GetFieldID(meClass, "rhEventGroup", "LEvents/CEventGroup;");
+	jfieldID rhEventProgFieldID = mainThreadJNIEnv->GetFieldID(meClass, "rhEventGroup", "LEvents/CEventGroup;");
 	JNIExceptionCheck();
-	threadEnv->SetObjectField(me, rhEventProgFieldID, grp);
+	mainThreadJNIEnv->SetObjectField(me, rhEventProgFieldID, grp);
 	JNIExceptionCheck();
 	eventGrp = grp ? std::make_unique<EventGroupMP>(grp, runtime) : nullptr;
 	runtime->ObjectSelection.pExtension->rhPtr->evntGroup = grp ? eventGrp.get() : nullptr;
@@ -2539,9 +2213,9 @@ std::size_t RunHeader::GetNumberOi() {
 		// NumberOi is actually rhMaxOI
 		// Note: EventProgram has short maxOi, but CRun has int maxOi
 		JNIExceptionCheck();
-		jfieldID fieldID = threadEnv->GetFieldID(crunClass, "rhMaxOI", "I");
+		jfieldID fieldID = mainThreadJNIEnv->GetFieldID(crunClass, "rhMaxOI", "I");
 		JNIExceptionCheck();
-		NumberOi = (std::size_t)threadEnv->GetIntField(crun, fieldID);
+		NumberOi = (std::size_t)mainThreadJNIEnv->GetIntField(crun, fieldID);
 		JNIExceptionCheck();
 	}
 
@@ -2563,12 +2237,9 @@ qualToOi *RunHeader::GetQualToOiListByOffset(std::size_t index) {
 		auto evp = this->get_EventProgram();
 		jfieldID fieldID = threadEnv->GetFieldID(evp->meClass, "qualToOiList", "[LEvents/CQualToOiList;");
 		JNIExceptionCheck();
-		jobjectArray list = (jobjectArray)threadEnv->GetObjectField(evp->me, fieldID);
+		QualToOiList = global((jobjectArray)threadEnv->GetObjectField(evp->me, fieldID),
+			"RunHeader::GetQualToOiListByIndex's QualToOiList");
 		JNIExceptionCheck();
-		if (!list)
-			return nullptr;
-		QualToOiList = global(list, "RunHeader::GetQualToOiListByIndex's QualToOiList");
-		threadEnv->DeleteLocalRef(list);
 		// can't look up from OiList, that's the class of array, not array element
 		QualToOiClass = global(threadEnv->FindClass("Events/CQualToOiList"), "RunHeader::GetQualToOiListByIndex's QualToOiList class");
 		JNIExceptionCheck();
@@ -2577,11 +2248,16 @@ qualToOi *RunHeader::GetQualToOiListByOffset(std::size_t index) {
 
 		for (std::size_t i = 0; i < QualToOiListLength; ++i)
 		{
-			jobject thisParam = threadEnv->GetObjectArrayElement(QualToOiList, i);
+			jobject thisParam = threadEnv->GetObjectArrayElement(QualToOiList, index);
 			JNIExceptionCheck();
 			QualToOiListArray.emplace_back(qualToOi(this, i, thisParam, runtime));
 		}
 	}
+
+#ifdef _DEBUG
+	if (*(long *)&index < 0)
+		raise(SIGINT);
+#endif
 
 	if (index >= QualToOiListLength)
 		return nullptr;
@@ -2593,9 +2269,9 @@ RunObjectMultiPlatPtr RunHeader::GetObjectListOblOffsetByIndex(std::size_t index
 	if (!ObjectList)
 	{
 		// CObject[] CRun.rhObjectsList
-		static jfieldID fieldID = threadEnv->GetFieldID(crunClass, "rhObjectList", "[LObjects/CObject;");
+		static jfieldID fieldID = mainThreadJNIEnv->GetFieldID(crunClass, "rhObjectList", "[LObjects/CObject;");
 		JNIExceptionCheck();
-		jobjectArray jobArr = (jobjectArray)threadEnv->GetObjectField(crun, fieldID);
+		jobjectArray jobArr = (jobjectArray)mainThreadJNIEnv->GetObjectField(crun, fieldID);
 		JNIExceptionCheck();
 		ObjectList = std::make_unique<objectsList>(jobArr, runtime);
 	}
@@ -2611,9 +2287,9 @@ CRunAppMultiPlat* RunHeader::get_App() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!App)
 	{
-		jfieldID fieldID = threadEnv->GetFieldID(crunClass, "rhApp", "LApplication/CRunApp;");
+		jfieldID fieldID = mainThreadJNIEnv->GetFieldID(crunClass, "rhApp", "LApplication/CRunApp;");
 		JNIExceptionCheck();
-		jobject appJava = threadEnv->GetObjectField(crun, fieldID);
+		jobject appJava = mainThreadJNIEnv->GetObjectField(crun, fieldID);
 		JNIExceptionCheck();
 		App = std::make_unique<CRunAppMultiPlat>(appJava, runtime);
 	}
@@ -2624,9 +2300,9 @@ size_t RunHeader::get_MaxObjects() {
 	if (!MaxObjects.has_value())
 	{
 		// Note: CRun has int rhMaxObjects
-		static jfieldID maxObjectsFieldID = threadEnv->GetFieldID(crunClass, "rhMaxObjects", "I");
+		static jfieldID maxObjectsFieldID = mainThreadJNIEnv->GetFieldID(crunClass, "rhMaxObjects", "I");
 		JNIExceptionCheck();
-		MaxObjects = threadEnv->GetIntField(crun, maxObjectsFieldID);
+		MaxObjects = mainThreadJNIEnv->GetIntField(crun, maxObjectsFieldID);
 		JNIExceptionCheck();
 	}
 	return MaxObjects.value();
@@ -2637,9 +2313,9 @@ size_t RunHeader::get_NObjects() {
 	if (!NObjects.has_value())
 	{
 		// Note: CRun has int rhMaxObjects
-		static jfieldID nObjectsFieldID = threadEnv->GetFieldID(crunClass, "rhNObjects", "I");
+		static jfieldID nObjectsFieldID = mainThreadJNIEnv->GetFieldID(crunClass, "rhNObjects", "I");
 		JNIExceptionCheck();
-		NObjects = threadEnv->GetIntField(crun, nObjectsFieldID);
+		NObjects = mainThreadJNIEnv->GetIntField(crun, nObjectsFieldID);
 		JNIExceptionCheck();
 	}
 	return NObjects.value();
@@ -2649,10 +2325,10 @@ int RunHeader::get_WindowX() const {
 	static jfieldID windowXFieldID;
 	if (!windowXFieldID)
 	{
-		windowXFieldID = threadEnv->GetFieldID(crunClass, "rhWindowX", "I");
+		windowXFieldID = mainThreadJNIEnv->GetFieldID(crunClass, "rhWindowX", "I");
 		JNIExceptionCheck();
 	}
-	const int windowX = threadEnv->GetIntField(crun, windowXFieldID);
+	const int windowX = mainThreadJNIEnv->GetIntField(crun, windowXFieldID);
 	JNIExceptionCheck();
 	return windowX;
 }
@@ -2661,10 +2337,10 @@ int RunHeader::get_WindowY() const {
 	static jfieldID windowYFieldID;
 	if (!windowYFieldID)
 	{
-		windowYFieldID = threadEnv->GetFieldID(crunClass, "rhWindowY", "I");
+		windowYFieldID = mainThreadJNIEnv->GetFieldID(crunClass, "rhWindowY", "I");
 		JNIExceptionCheck();
 	}
-	const int windowY = threadEnv->GetIntField(crun, windowYFieldID);
+	const int windowY = mainThreadJNIEnv->GetIntField(crun, windowYFieldID);
 	JNIExceptionCheck();
 	return windowY;
 }
@@ -2674,9 +2350,9 @@ short HeaderObject::get_NextSelected() {
 	if (!NextSelected.has_value())
 	{
 		// Part of CObject
-		jfieldID nextSelectedFieldID = threadEnv->GetFieldID(meClass, "hoNextSelected", "S");
+		jfieldID nextSelectedFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoNextSelected", "S");
 		JNIExceptionCheck();
-		NextSelected = threadEnv->GetShortField(me, nextSelectedFieldID);
+		NextSelected = mainThreadJNIEnv->GetShortField(me, nextSelectedFieldID);
 		JNIExceptionCheck();
 	}
 	return NextSelected.value();
@@ -2686,9 +2362,9 @@ unsigned short HeaderObject::get_CreationId() {
 	if (!CreationId.has_value())
 	{
 		// Part of CObject
-		jfieldID CreationIdFieldID = threadEnv->GetFieldID(meClass, "hoCreationId", "S");
+		jfieldID CreationIdFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoCreationId", "S");
 		JNIExceptionCheck();
-		CreationId = threadEnv->GetShortField(me, CreationIdFieldID);
+		CreationId = mainThreadJNIEnv->GetShortField(me, CreationIdFieldID);
 		JNIExceptionCheck();
 	}
 	return CreationId.value();
@@ -2698,9 +2374,9 @@ short HeaderObject::get_Number() {
 	if (!Number.has_value())
 	{
 		// Part of CObject
-		jfieldID NumberFieldID = threadEnv->GetFieldID(meClass, "hoNumber", "S");
+		jfieldID NumberFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoNumber", "S");
 		JNIExceptionCheck();
-		Number = threadEnv->GetShortField(me, NumberFieldID);
+		Number = mainThreadJNIEnv->GetShortField(me, NumberFieldID);
 		JNIExceptionCheck();
 	}
 	return Number.value();
@@ -2710,9 +2386,9 @@ short HeaderObject::get_NumNext() {
 	if (!NumNext.has_value())
 	{
 		// Part of CObject
-		static jfieldID NumNextFieldID = threadEnv->GetFieldID(meClass, "hoNumNext", "S");
+		static jfieldID NumNextFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoNumNext", "S");
 		JNIExceptionCheck();
-		NumNext = threadEnv->GetShortField(me, NumNextFieldID);
+		NumNext = mainThreadJNIEnv->GetShortField(me, NumNextFieldID);
 		JNIExceptionCheck();
 	}
 	return NumNext.value();
@@ -2722,9 +2398,9 @@ short HeaderObject::get_Oi() {
 	if (!Oi.has_value())
 	{
 		// Part of CObject
-		static jfieldID OiFieldID = threadEnv->GetFieldID(meClass, "hoOi", "S");
+		static jfieldID OiFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoOi", "S");
 		JNIExceptionCheck();
-		Oi = threadEnv->GetShortField(me, OiFieldID);
+		Oi = mainThreadJNIEnv->GetShortField(me, OiFieldID);
 		JNIExceptionCheck();
 	}
 	return Oi.value();
@@ -2748,7 +2424,7 @@ objInfoList * HeaderObject::get_OiList() {
 
 		// can't find the OiList in the list, something went awry
 		LOGE(_T("Missing OiList of object Java class \"%s\", Oi %hi in the app OiList."), getClassName(meClass, false), get_Oi());
-		raise(SIGTRAP);
+		raise(SIGINT);
 	}
 
 	return OiList;
@@ -2758,9 +2434,9 @@ bool HeaderObject::get_SelectedInOR() {
 	if (!SelectedInOR.has_value())
 	{
 		// Part of CObject
-		static jfieldID fieldID = threadEnv->GetFieldID(meClass, "hoSelectedInOR", "B");
+		static jfieldID fieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoSelectedInOR", "B");
 		JNIExceptionCheck();
-		SelectedInOR = threadEnv->GetByteField(me, fieldID) != 0;
+		SelectedInOR = mainThreadJNIEnv->GetByteField(me, fieldID) != 0;
 		JNIExceptionCheck();
 	}
 	return SelectedInOR.value();
@@ -2770,9 +2446,9 @@ HeaderObjectFlags HeaderObject::get_Flags() {
 	if (!Flags.has_value())
 	{
 		// Part of CObject
-		static jfieldID fieldID = threadEnv->GetFieldID(meClass, "hoFlags", "S");
+		static jfieldID fieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoFlags", "S");
 		JNIExceptionCheck();
-		Flags = (HeaderObjectFlags)threadEnv->GetShortField(me, fieldID);
+		Flags = (HeaderObjectFlags)mainThreadJNIEnv->GetShortField(me, fieldID);
 		JNIExceptionCheck();
 	}
 	return Flags.value();
@@ -2783,9 +2459,9 @@ RunHeader* HeaderObject::get_AdRunHeader() {
 	{
 		// Part of CObject
 		LOGV("Class name of meClass: \"%s\".\n", getClassName(meClass, true));
-		static jfieldID fieldID = threadEnv->GetFieldID(meClass, "hoAdRunHeader", "LRunLoop/CRun;");
+		static jfieldID fieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoAdRunHeader", "LRunLoop/CRun;");
 		JNIExceptionCheck();
-		jobject rhObject = threadEnv->GetObjectField(me, fieldID);
+		jobject rhObject = mainThreadJNIEnv->GetObjectField(me, fieldID);
 		JNIExceptionCheck();
 		jclass rhObjectClass = threadEnv->GetObjectClass(rhObject);
 		AdRunHeader = std::make_unique<RunHeader>(rhObject, rhObjectClass, runtime);
@@ -2798,9 +2474,9 @@ void HeaderObject::set_NextSelected(short ns) {
 	LOGV(_T("Running %s(%hi).\n"), _T(__FUNCTION__), ns);
 	NextSelected = ns;
 	// Part of CObject
-	static jfieldID nextSelectedFieldID = threadEnv->GetFieldID(meClass, "hoNextSelected", "S");
+	static jfieldID nextSelectedFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoNextSelected", "S");
 	JNIExceptionCheck();
-	threadEnv->SetShortField(me, nextSelectedFieldID, ns);
+	mainThreadJNIEnv->SetShortField(me, nextSelectedFieldID, ns);
 	JNIExceptionCheck();
 }
 void HeaderObject::set_SelectedInOR(bool b) {
@@ -2808,14 +2484,14 @@ void HeaderObject::set_SelectedInOR(bool b) {
 	LOGV(_T("Running %s(bool %i).\n"), _T(__FUNCTION__), b ? 1 : 0);
 	SelectedInOR = b;
 	// Part of CObject
-	static jfieldID selectedInORFieldID = threadEnv->GetFieldID(meClass, "hoSelectedInOR", "B");
+	static jfieldID selectedInORFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoSelectedInOR", "B");
 	JNIExceptionCheck();
-	threadEnv->SetByteField(me, selectedInORFieldID, b);
+	mainThreadJNIEnv->SetByteField(me, selectedInORFieldID, b);
 	JNIExceptionCheck();
 }
 int HeaderObject::get_X() const {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int x = threadEnv->GetIntField(me, xFieldID);
+	const int x = mainThreadJNIEnv->GetIntField(me, xFieldID);
 	JNIExceptionCheck();
 	return x;
 }
@@ -2823,15 +2499,15 @@ void HeaderObject::SetX(int x) {
 	LOGV(_T("Running %s(%d).\n"), _T(__FUNCTION__), x);
 	if (!setXMethodID)
 	{
-		setXMethodID = threadEnv->GetMethodID(meClass, "setX", "(I)V");
+		setXMethodID = mainThreadJNIEnv->GetMethodID(meClass, "setX", "(I)V");
 		JNIExceptionCheck();
 	}
-	threadEnv->CallVoidMethod(me, setXMethodID, x);
+	mainThreadJNIEnv->CallVoidMethod(me, setXMethodID, x);
 	JNIExceptionCheck();
 }
 int HeaderObject::get_Y() const {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int y = threadEnv->GetIntField(me, yFieldID);
+	const int y = mainThreadJNIEnv->GetIntField(me, yFieldID);
 	JNIExceptionCheck();
 	return y;
 }
@@ -2839,25 +2515,25 @@ void HeaderObject::SetY(int y) {
 	LOGV(_T("Running %s(%d).\n"), _T(__FUNCTION__), y);
 	if (!setYMethodID)
 	{
-		setYMethodID = threadEnv->GetMethodID(meClass, "setY", "(I)V");
+		setYMethodID = mainThreadJNIEnv->GetMethodID(meClass, "setY", "(I)V");
 		JNIExceptionCheck();
 	}
-	threadEnv->CallVoidMethod(me, setYMethodID, y);
+	mainThreadJNIEnv->CallVoidMethod(me, setYMethodID, y);
 	JNIExceptionCheck();
 }
 void HeaderObject::SetPosition(int x, int y) {
 	LOGV(_T("Running %s(%d, %d).\n"), _T(__FUNCTION__), x, y);
 	if (!setPosMethodID)
 	{
-		setPosMethodID = threadEnv->GetMethodID(meClass, "setPosition", "(II)V");
+		setPosMethodID = mainThreadJNIEnv->GetMethodID(meClass, "setPosition", "(II)V");
 		JNIExceptionCheck();
 	}
-	threadEnv->CallVoidMethod(me, setPosMethodID, y);
+	mainThreadJNIEnv->CallVoidMethod(me, setPosMethodID, y);
 	JNIExceptionCheck();
 }
 int HeaderObject::get_ImgWidth() const {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int imgWidth = threadEnv->GetIntField(me, imgWidthFieldID);
+	const int imgWidth = mainThreadJNIEnv->GetIntField(me, imgWidthFieldID);
 	JNIExceptionCheck();
 	return imgWidth;
 }
@@ -2865,10 +2541,10 @@ void HeaderObject::SetImgWidth(int w) {
 	LOGV(_T("Running %s(%d).\n"), _T(__FUNCTION__), w);
 	if (!imgWidthMethodID)
 	{
-		imgWidthMethodID = threadEnv->GetMethodID(meClass, "setWidth", "(I)V");
+		imgWidthMethodID = mainThreadJNIEnv->GetMethodID(meClass, "setWidth", "(I)V");
 		JNIExceptionCheck();
 	}
-	threadEnv->CallVoidMethod(me, imgWidthMethodID, w);
+	mainThreadJNIEnv->CallVoidMethod(me, imgWidthMethodID, w);
 	JNIExceptionCheck();
 }
 int HeaderObject::get_ImgHeight() const {
@@ -2932,23 +2608,23 @@ HeaderObject::HeaderObject(RunObject * ro, jobject me, jclass meClass, Edif::Run
 	if (numberFieldID == nullptr)
 	{
 		// Parts of CObject
-		numberFieldID = threadEnv->GetFieldID(meClass, "hoNumber", "S");
+		numberFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoNumber", "S");
 		JNIExceptionCheck();
-		xFieldID = threadEnv->GetFieldID(meClass, "hoX", "I");
+		xFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoX", "I");
 		JNIExceptionCheck();
-		yFieldID = threadEnv->GetFieldID(meClass, "hoY", "I");
+		yFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoY", "I");
 		JNIExceptionCheck();
-		imgWidthFieldID = threadEnv->GetFieldID(meClass, "hoImgWidth", "I");
+		imgWidthFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoImgWidth", "I");
 		JNIExceptionCheck();
-		imgHeightFieldID = threadEnv->GetFieldID(meClass, "hoImgHeight", "I");
+		imgHeightFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoImgHeight", "I");
 		JNIExceptionCheck();
-		imgXSpotFieldID = threadEnv->GetFieldID(meClass, "hoImgXSpot", "I");
+		imgXSpotFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoImgXSpot", "I");
 		JNIExceptionCheck();
-		imgYSpotFieldID = threadEnv->GetFieldID(meClass, "hoImgYSpot", "I");
+		imgYSpotFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoImgYSpot", "I");
 		JNIExceptionCheck();
-		identifierFieldID = threadEnv->GetFieldID(meClass, "hoIdentifier", "I");
+		identifierFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoIdentifier", "I");
 		JNIExceptionCheck();
-		oeFlagsFieldID = threadEnv->GetFieldID(meClass, "hoOEFlags", "I");
+		oeFlagsFieldID = mainThreadJNIEnv->GetFieldID(meClass, "hoOEFlags", "I");
 		JNIExceptionCheck();
 	}
 	oeFlags = (OEFLAGS) threadEnv->GetIntField(me, oeFlagsFieldID);
@@ -2971,10 +2647,10 @@ short HeaderObject::GetObjectParamNumber(jobject obj) {
 	if (numberFieldID == nullptr)
 	{
 		// Part of CObject
-		numberFieldID = threadEnv->GetFieldID(threadEnv->GetObjectClass(obj), "hoNumber", "S");
+		numberFieldID = mainThreadJNIEnv->GetFieldID(mainThreadJNIEnv->GetObjectClass(obj), "hoNumber", "S");
 		JNIExceptionCheck();
 	}
-	const short num = threadEnv->GetShortField(obj, numberFieldID);
+	const short num = mainThreadJNIEnv->GetShortField(obj, numberFieldID);
 	JNIExceptionCheck();
 	return num;
 }
@@ -3262,12 +2938,18 @@ AltVals::AltVals(RunObject * ro) : ro(ro)
 	}
 }
 
-CRunFrameMultiPlat::CRunFrameMultiPlat(jobject me, Edif::Runtime* runtime) :
-	me(me, "CRunFrame"), meClass(threadEnv->GetObjectClass(me), "CRunFrame class"), runtime(runtime)
+int CRunAppMultiPlat::get_nCurrentFrame()
 {
-
+	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
+	if (!nCurrentFrame.has_value())
+	{
+		static jfieldID fieldID = mainThreadJNIEnv->GetFieldID(meClass, "currentFrame", "I");
+		JNIExceptionCheck();
+		nCurrentFrame = mainThreadJNIEnv->GetIntField(me, fieldID);
+		JNIExceptionCheck();
+	}
+	return nCurrentFrame.value();
 }
-
 CRunAppMultiPlat::CRunAppMultiPlat(jobject me, Edif::Runtime* runtime) :
 	me(me, "CRunApp"), meClass(threadEnv->GetObjectClass(me), "CRunApp class"), runtime(runtime)
 {
@@ -3424,7 +3106,7 @@ objectsList::objectsList(jobjectArray me, Edif::Runtime* runtime) :
 RunObjectMultiPlatPtr objectsList::GetOblOffsetByIndex(std::size_t index) {
 #ifdef _DEBUG
 	if (*(long*)&index < 0)
-		raise(SIGTRAP);
+		raise(SIGINT);
 #endif
 
 	if (index >= length)
@@ -3462,7 +3144,7 @@ int objInfoList::get_EventCount() {
 #ifdef _DEBUG
 	else
 	{
-		int newOilEventCount = threadEnv->GetIntField(me, eventCountFieldID);
+		int newOilEventCount = mainThreadJNIEnv->GetIntField(me, eventCountFieldID);
 		JNIExceptionCheck();
 		if (EventCount != newOilEventCount)
 		{
@@ -3478,13 +3160,13 @@ int objInfoList::get_EventCountOR() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!EventCountOR.has_value())
 	{
-		EventCountOR = threadEnv->GetIntField(me, eventCountORFieldID);
+		EventCountOR = mainThreadJNIEnv->GetIntField(me, eventCountORFieldID);
 		JNIExceptionCheck();
 	}
 #ifdef _DEBUG
 	else
 	{
-		int newOilEventCount = threadEnv->GetIntField(me, eventCountORFieldID);
+		int newOilEventCount = mainThreadJNIEnv->GetIntField(me, eventCountORFieldID);
 		JNIExceptionCheck();
 		if (EventCountOR != newOilEventCount)
 		{
@@ -3500,14 +3182,14 @@ short objInfoList::get_ListSelected() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!ListSelected.has_value())
 	{
-		ListSelected = threadEnv->GetShortField(me, listSelectedFieldID);
+		ListSelected = mainThreadJNIEnv->GetShortField(me, listSelectedFieldID);
 		JNIExceptionCheck();
 	}
 #ifdef _DEBUG
 	else
 	{
 		short oldValue = ListSelected.value();
-		short curValue = threadEnv->GetShortField(me, listSelectedFieldID);
+		short curValue = mainThreadJNIEnv->GetShortField(me, listSelectedFieldID);
 		JNIExceptionCheck();
 		if (oldValue != curValue)
 		{
@@ -3522,7 +3204,7 @@ int objInfoList::get_NumOfSelected() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!NumOfSelected.has_value())
 	{
-		NumOfSelected = threadEnv->GetIntField(me, numOfSelectedFieldID);
+		NumOfSelected = mainThreadJNIEnv->GetIntField(me, numOfSelectedFieldID);
 		JNIExceptionCheck();
 	}
 	return NumOfSelected.value();
@@ -3531,7 +3213,7 @@ short objInfoList::get_Oi() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!Oi.has_value())
 	{
-		Oi = threadEnv->GetShortField(me, oiFieldID);
+		Oi = mainThreadJNIEnv->GetShortField(me, oiFieldID);
 		JNIExceptionCheck();
 	}
 	return Oi.value();
@@ -3540,7 +3222,7 @@ int objInfoList::get_NObjects() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!NObjects.has_value())
 	{
-		NObjects = threadEnv->GetIntField(me, nObjectsFieldID);
+		NObjects = mainThreadJNIEnv->GetIntField(me, nObjectsFieldID);
 		JNIExceptionCheck();
 	}
 	return NObjects.value();
@@ -3549,7 +3231,7 @@ short objInfoList::get_Object() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!Object.has_value())
 	{
-		Object = threadEnv->GetShortField(me, objectFieldID);
+		Object = mainThreadJNIEnv->GetShortField(me, objectFieldID);
 		JNIExceptionCheck();
 	}
 	return Object.value();
@@ -3558,7 +3240,7 @@ const TCHAR* objInfoList::get_name() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
 	if (!name.has_value())
 	{
-		JavaAndCString str((jstring)threadEnv->GetObjectField(me, nameFieldID));
+		JavaAndCString str((jstring)mainThreadJNIEnv->GetObjectField(me, nameFieldID));
 		name = str.str();
 	}
 	return name.value().c_str();
@@ -3566,26 +3248,26 @@ const TCHAR* objInfoList::get_name() {
 void objInfoList::set_NumOfSelected(int ns) {
 	LOGV(_T("Running %s(%i).\n"), _T(__FUNCTION__), ns);
 	NumOfSelected = ns;
-	threadEnv->SetIntField(me, numOfSelectedFieldID, ns);
+	mainThreadJNIEnv->SetIntField(me, numOfSelectedFieldID, ns);
 	JNIExceptionCheck();
 }
 void objInfoList::set_ListSelected(short sh) {
 	LOGV(_T("Running %s(%hi); %p; oilObject %hi, oilOi %hi, name %s.\n"), _T(__FUNCTION__), sh, this,
 		Object.value_or(-2), Oi.value_or(-2), name.value_or("??"s).c_str());
 	ListSelected = sh;
-	threadEnv->SetShortField(me, listSelectedFieldID, sh);
+	mainThreadJNIEnv->SetShortField(me, listSelectedFieldID, sh);
 	JNIExceptionCheck();
 }
 void objInfoList::set_EventCount(int ec) {
 	LOGV(_T("Running %s(%i).\n"), _T(__FUNCTION__), ec);
 	EventCount = ec;
-	threadEnv->SetIntField(me, eventCountFieldID, ec);
+	mainThreadJNIEnv->SetIntField(me, eventCountFieldID, ec);
 	JNIExceptionCheck();
 }
 void objInfoList::set_EventCountOR(int ec) {
 	LOGV(_T("Running %s(%i).\n"), _T(__FUNCTION__), ec);
 	EventCountOR = ec;
-	threadEnv->SetIntField(me, eventCountORFieldID, ec);
+	mainThreadJNIEnv->SetIntField(me, eventCountORFieldID, ec);
 	JNIExceptionCheck();
 }
 short objInfoList::get_QualifierByIndex(std::size_t index) {
@@ -3606,41 +3288,41 @@ short objInfoList::get_QualifierByIndex(std::size_t index) {
 // When an ActionLoop is active, this is the next object number in the loop.
 int objInfoList::get_oilNext() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int oilNext = threadEnv->GetIntField(me, nextFieldID);
+	const int oilNext = mainThreadJNIEnv->GetIntField(me, nextFieldID);
 	JNIExceptionCheck();
 	return oilNext;
 }
 // When an ActionLoop is active, this is whether to iterate further or not.
 bool objInfoList::get_oilNextFlag() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const bool oilNextFlag = threadEnv->GetBooleanField(me, nextFlagFieldID);
+	const bool oilNextFlag = mainThreadJNIEnv->GetBooleanField(me, nextFlagFieldID);
 	JNIExceptionCheck();
 	return oilNextFlag;
 }
 int objInfoList::get_oilCurrentRoutine() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int oilCurrentRoutine = threadEnv->GetIntField(me, currentRoutineFieldID);
+	const int oilCurrentRoutine = mainThreadJNIEnv->GetIntField(me, currentRoutineFieldID);
 	JNIExceptionCheck();
 	return oilCurrentRoutine;
 }
 // When an Action is active, this specifies which object is currently being iterated. -1 if invalid.
 int objInfoList::get_oilCurrentOi() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int oilCurrentOi = threadEnv->GetIntField(me, currentOiFieldID);
+	const int oilCurrentOi = mainThreadJNIEnv->GetIntField(me, currentOiFieldID);
 	JNIExceptionCheck();
 	return oilCurrentOi;
 }
 // When an Action is active, this applies oilCurrentRountine
 int objInfoList::get_oilActionCount() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int oilActionCount = threadEnv->GetIntField(me, actionCountFieldID);
+	const int oilActionCount = mainThreadJNIEnv->GetIntField(me, actionCountFieldID);
 	JNIExceptionCheck();
 	return oilActionCount;
 }
 // When an ActionLoop is active (Action repeating in a fastloop), this applies oilCurrentRountine
 int objInfoList::get_oilActionLoopCount() {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int oilActionLoopCount = threadEnv->GetIntField(me, actionLoopCountFieldID);
+	const int oilActionLoopCount = mainThreadJNIEnv->GetIntField(me, actionLoopCountFieldID);
 	JNIExceptionCheck();
 	return oilActionLoopCount;
 }
@@ -3764,25 +3446,25 @@ CreateObjectInfo::CreateObjectInfo(jobject o) :
 }
 CreateObjectInfo::Flags CreateObjectInfo::get_flags() const {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const Flags cobFlags = (Flags)(std::uint16_t)threadEnv->GetShortField(me, flagsFieldID);
+	const Flags cobFlags = (Flags)(std::uint16_t)mainThreadJNIEnv->GetShortField(me, flagsFieldID);
 	JNIExceptionCheck();
 	return cobFlags;
 }
 std::int32_t CreateObjectInfo::get_X() const {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int cobX = threadEnv->GetIntField(me, xFieldID);
+	const int cobX = mainThreadJNIEnv->GetIntField(me, xFieldID);
 	JNIExceptionCheck();
 	return cobX;
 }
 std::int32_t CreateObjectInfo::get_Y() const {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int cobY = threadEnv->GetIntField(me, yFieldID);
+	const int cobY = mainThreadJNIEnv->GetIntField(me, yFieldID);
 	JNIExceptionCheck();
 	return cobY;
 }
 std::int32_t CreateObjectInfo::GetDir(RunObjectMultiPlatPtr rdPtr) const {
 	LOGV(_T("Running %s(%p).\n"), _T(__FUNCTION__), &*rdPtr);
-	const int cobDir = threadEnv->GetIntField(me, flagsFieldID);
+	const int cobDir = mainThreadJNIEnv->GetIntField(me, flagsFieldID);
 	if (cobDir != -1 && get_flags() != Flags::None)
 		return cobDir;
 	const auto roc = rdPtr->get_roc();
@@ -3796,13 +3478,13 @@ std::int32_t CreateObjectInfo::GetDir(RunObjectMultiPlatPtr rdPtr) const {
 }
 std::int32_t CreateObjectInfo::get_layer() const {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int cobLayer = threadEnv->GetIntField(me, layerFieldID);
+	const int cobLayer = mainThreadJNIEnv->GetIntField(me, layerFieldID);
 	JNIExceptionCheck();
 	return cobLayer;
 }
 std::int32_t CreateObjectInfo::get_ZOrder() const {
 	LOGV(_T("Running %s().\n"), _T(__FUNCTION__));
-	const int cobZOrder = threadEnv->GetIntField(me, zOrderFieldID);
+	const int cobZOrder = mainThreadJNIEnv->GetIntField(me, zOrderFieldID);
 	JNIExceptionCheck();
 	return cobZOrder;
 }
@@ -3845,7 +3527,7 @@ qualToOi::qualToOi(RunHeader* rh, int offset, jobject me, Edif::Runtime* runtime
 	rh(rh), offsetInQualToOiList(offset), me(me, "qualToOi ctor"), runtime(runtime)
 {
 	LOGV(_T("qualToOi::%s() - OiAndOiList not populated, doing so.\n"), _T(__FUNCTION__));
-	jfieldID fieldID = threadEnv->GetFieldID(rh->QualToOiClass, "qoiList", "[S");
+	jfieldID fieldID = mainThreadJNIEnv->GetFieldID(rh->QualToOiClass, "qoiList", "[S");
 	JNIExceptionCheck();
 	oiAndOiListJava = global((jshortArray)threadEnv->GetObjectField(me, fieldID), "qoiList grab");
 	JNIExceptionCheck();
@@ -3858,7 +3540,7 @@ void qualToOi::InvalidatedByNewCondition()
 	// The object inside main CRun QualToOiList is out of date, not just its qoiList variable
 	this->me = global(threadEnv->GetObjectArrayElement(rh->QualToOiList, offsetInQualToOiList), "qualToOi refresh");
 	JNIExceptionCheck();
-	jfieldID fieldID = threadEnv->GetFieldID(rh->QualToOiClass, "qoiList", "[S");
+	jfieldID fieldID = mainThreadJNIEnv->GetFieldID(rh->QualToOiClass, "qoiList", "[S");
 	JNIExceptionCheck();
 	oiAndOiListJava = global((jshortArray)threadEnv->GetObjectField(me, fieldID), "qoiList grab");
 	JNIExceptionCheck();
@@ -3965,7 +3647,7 @@ EventGroupMP::EventGroupMP(jobject me, Edif::Runtime * runtime) :
 	}
 }
 
-#elif defined(__APPLE__)
+#else // iOS
 #include "MMF2Lib/CRunExtension.h"
 #include "MMF2Lib/CRun.h"
 #include "MMF2Lib/CObject.h"
@@ -4271,17 +3953,10 @@ std::size_t RunHeader::GetNumberOi() {
 	return ((CRun*)this)->rhMaxOI;
 }
 qualToOi* RunHeader::GetQualToOiListByOffset(std::size_t byteOffset) {
-	CEventProgram* const evp = ((CRun*)this)->rhEvtProg;
 	// Not initialized during start of frame's CreateRunObject; the qualToOiList is null here (not just its [0])
-	// Unlike Windows' packed byte-offset table, Apple exposes an array and its count.
-	const std::size_t index = byteOffset & 0x7FFF;
-	if (!evp->qualToOiList || index >= (std::size_t)evp->nQualifiers)
-		return nullptr;
-	return (qualToOi*)evp->qualToOiList[index];
+	return (qualToOi*)((((CRun*)this)->rhEvtProg->qualToOiList)[byteOffset & 0x7FFF]);
 }
 RunObjectMultiPlatPtr RunHeader::GetObjectListOblOffsetByIndex(std::size_t index) {
-	if (index >= get_MaxObjects())
-		return nullptr;
 	return (RunObjectMultiPlatPtr)((CRun*)this)->rhObjectList[index];
 }
 
@@ -4471,7 +4146,7 @@ AltVals* RunObject::get_rov() {
 	return (AltVals*)((CObject*)this)->rov;
 }
 RunObjectMultiPlatPtr objectsList::GetOblOffsetByIndex(std::size_t index) {
-	return (RunObjectMultiPlatPtr)((CObject**)this)[index];
+	return (RunObjectMultiPlatPtr)((CObjInfo**)this)[index];
 }
 
 int objInfoList::get_EventCount() const {
@@ -4556,10 +4231,6 @@ std::uint16_t EventGroupMP::get_evgIdentifier() const {
 std::uint16_t EventGroupMP::get_evgInhibit() const {
 	return *(std::uint16_t*)&((tagEVG*)this)->evgInhibit;
 }
-EventGroupFlags EventGroupMP::get_evgFlags() const {
-	return *(EventGroupFlags*)&((tagEVG*)this)->evgFlags;
-}
-
 
 event2* EventGroupMP::GetCAByIndex(size_t index)
 {
@@ -4568,14 +4239,12 @@ event2* EventGroupMP::GetCAByIndex(size_t index)
 		return nullptr;
 
 	event2* ret = (event2*)(&((event2*)this)[1]);
-	for (size_t i = 0; i < index && ret; ++i) {
+	for (size_t i = 0; i < index && ret; i++) {
 		ret = ret->Next();
 	}
 	return ret;
 }
 
-#else // not APPLE
-	#error Unexpected platform
-#endif // not APPLE
+#endif // APPLE
 
 #endif // Apple or Android
