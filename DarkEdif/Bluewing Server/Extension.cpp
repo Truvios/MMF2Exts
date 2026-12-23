@@ -1129,7 +1129,7 @@ REFLAG Extension::Handle()
 	// we have to run next loop even if there's no events in EventsToRun to deal with.
 	bool RunNextLoop = !globals->_thread.joinable();
 
-	for (std::size_t maxTrig = 0; maxTrig < 10; ++maxTrig)
+	for (std::size_t maxTrig = 0; maxTrig < 50; ++maxTrig)
 	{
 		// Attempt to Enter, break if we can't get it instantly
 		if (!globals->lock.edif_try_lock())
@@ -1147,6 +1147,8 @@ REFLAG Extension::Handle()
 		}
 		std::shared_ptr<EventToRun> evtToRun = EventsToRun.front();
 		EventsToRun.erase(EventsToRun.begin());
+		if (!EventsToRun.empty())
+			RunNextLoop = true;
 
 		InteractivePending = evtToRun->InteractiveType;
 		if (evtToRun->InteractiveType == InteractiveType::ConnectRequest)
@@ -1234,7 +1236,7 @@ void Extension::HandleInteractiveEvent(std::shared_ptr<EventToRun> evt)
 		if (globals->autoResponse_Connect == AutoResponse::WaitForFusion
 			&& !evt->senderClient->readonly())
 		{
-			EnterSectionIfMultiThread(globals->lock);
+			// Do not hold globals->lock across Lacewing internal locks (avoids AB-BA deadlock with AddEventF).
 			Srv.connect_response(evt->senderClient, DenyReason.c_str());
 
 			// Disconnected by Fusion: reflect in copy
@@ -1249,7 +1251,6 @@ void Extension::HandleInteractiveEvent(std::shared_ptr<EventToRun> evt)
 				evt->CondTrig[1] = CLEAR_EVTNUM;
 				evt->numEvents = 2;
 			}
-			LeaveSectionIfMultiThread(globals->lock);
 		}
 	}
 	else if (evt->InteractiveType == InteractiveType::ClientNameSet)
@@ -1257,10 +1258,8 @@ void Extension::HandleInteractiveEvent(std::shared_ptr<EventToRun> evt)
 		if (globals->autoResponse_NameSet == AutoResponse::WaitForFusion
 			&& !evt->senderClient->readonly())
 		{
-			EnterSectionIfMultiThread(globals->lock);
+			// Do not hold globals->lock across Lacewing internal locks (avoids AB-BA deadlock with AddEventF).
 			Srv.nameset_response(evt->senderClient, NewClientName, DenyReason.c_str());
-
-			LeaveSectionIfMultiThread(globals->lock);
 		}
 	}
 	else if (evt->InteractiveType == InteractiveType::ChannelJoin)
