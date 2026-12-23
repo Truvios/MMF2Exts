@@ -6,7 +6,7 @@
 			"Name": "Lacewing Blue Server",
 			"Author": "Darkwire Software",
 			"Copyright": "Copyright \u00A9 2025 by Darkwire Software",
-			"Comment": "Multiplayer server, for use over LAN or internet. \"Bluewing\" recreation of Lacewing Relay Server. (b%i.5 - Replit Agent 2025-base, %s)",
+			"Comment": "Multiplayer server, for use over LAN or internet. \"Bluewing\" recreation of Lacewing Relay Server. (b%i.6 - Replit Agent 2025-base, %s)",
 			"Help": "Help/Lacewing Help.chm",
 			"URL": "https://dark-wire.com/relay/"
 		},
@@ -1517,7 +1517,7 @@
 				"Info": "The version of the liblacewing library used to build this extension.",
 				"Type": "Text",
 				"Bold": true,
-				"DefaultState": "Bluewing (b%i.5 - Replit Agent 2025-base, %s) using liblacewing 0.5.4 (Windows/x86)"
+				"DefaultState": "Bluewing (b%i.6 - Replit Agent 2025-base, %s) using liblacewing 0.5.4 (Windows/x86)"
 			},
 			{
 				"Title": "Automatically clear binary",
