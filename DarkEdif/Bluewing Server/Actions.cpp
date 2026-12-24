@@ -1276,7 +1276,7 @@ void Extension::SendTextToClient(int subchannel, const TCHAR * textToSend)
 	if (!selClient)
 		return CreateError("Send Text to Client was called without a client being selected.");
 	if (selClient->readonly())
-		return CreateError("Send Text to Client was called with a read-only client ID %hu, name %s.", selClient->id(), selClient->name().c_str());
+		return; // Client already dropped; skip the reply without logging an error
 
 	selClient->send(subchannel, DarkEdif::TStringToUTF8(textToSend), 0);
 }
