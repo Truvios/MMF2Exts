@@ -1932,7 +1932,17 @@ bool relayserverinternal::queue_or_run_action(bool wasDequeued, action::type act
 
 	// We also return false here, because we did not queue.
 	if (act == action::type::disconnect)
-		return cli->disconnect(), false;
+	{
+		// Skip clients that left while this was queued
+		bool stillConnected = false;
+		{
+			auto clientListReadLock = server.lock_clientlist.createReadLock();
+			stillConnected = cli && std::find(clients.cbegin(), clients.cend(), cli) != clients.cend();
+		}
+		if (stillConnected)
+			cli->disconnect();
+		return false;
+	}
 	if (act == action::type::closechannelfinish)
 		return close_channel(ch), false;
 	if (act == action::type::joinchannelresponse)
@@ -3116,10 +3126,12 @@ void relayserver::client::disconnect(std::shared_ptr<relayserver::client> cli, i
 	if (cli == nullptr && !server.isactiontimerthread())
 	{
 		const auto readLock = server.server.lock_clientlist.createReadLock();
-		const auto cliIt = std::find_if(server.clients.cbegin(), server.clients.cend(), [=](auto a) {
-			return this == &*cli;
+		const auto cliIt = std::find_if(server.clients.cbegin(), server.clients.cend(), [this](const auto & a) {
+			return a.get() == this;
 		});
-		assert(cliIt != server.clients.cend());
+		// Already removed from the server: nothing left to disconnect
+		if (cliIt == server.clients.cend())
+			return;
 		cli = *cliIt;
 
 		if (server.queue_or_run_action(false, relayserverinternal::action::type::disconnect, nullptr, cli, std::string_view((char *)&websocketReasonCode, sizeof(int))))
