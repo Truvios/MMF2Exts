@@ -233,7 +233,7 @@ const TCHAR * Extension::Lacewing_Version()
 #ifdef _UNICODE
 		str << _T("Unicode ");
 #endif
-		str << _T("reimpl b") << lacewing::relayserver::buildnum << _T(".7 (Replit Agent 2025-base)");
+		str << _T("reimpl b") << lacewing::relayserver::buildnum << _T(".8 (Replit Agent 2025-base)");
 		_tcscpy_s(version, std::size(version), str.str().c_str());
 	}
 	return Runtime.CopyString(version);
