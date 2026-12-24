@@ -98,7 +98,7 @@ struct relayserverinternal
 		tcpPingMS = 5000;
 
 		// max time between TCP raw connect and Relay connect approved response from server
-		maxNoConnectApprovedMS = 5000;
+		maxNoConnectApprovedMS = 30000;
 
 		// Some firewalls/router set to mark UDP connections as over after 30 seconds of inactivity,
 		// but a general consensus is around 60 seconds.
@@ -3125,14 +3125,17 @@ void relayserver::client::disconnect(std::shared_ptr<relayserver::client> cli, i
 
 	if (cli == nullptr && !server.isactiontimerthread())
 	{
-		const auto readLock = server.server.lock_clientlist.createReadLock();
-		const auto cliIt = std::find_if(server.clients.cbegin(), server.clients.cend(), [this](const auto & a) {
-			return a.get() == this;
-		});
-		// Already removed from the server: nothing left to disconnect
-		if (cliIt == server.clients.cend())
-			return;
-		cli = *cliIt;
+		// Release the client list lock before queueing: the action thread holds the queue lock while it takes the client list lock
+		{
+			const auto readLock = server.server.lock_clientlist.createReadLock();
+			const auto cliIt = std::find_if(server.clients.cbegin(), server.clients.cend(), [this](const auto & a) {
+				return a.get() == this;
+			});
+			// Already removed from the server: nothing left to disconnect
+			if (cliIt == server.clients.cend())
+				return;
+			cli = *cliIt;
+		}
 
 		if (server.queue_or_run_action(false, relayserverinternal::action::type::disconnect, nullptr, cli, std::string_view((char *)&websocketReasonCode, sizeof(int))))
 			return;
